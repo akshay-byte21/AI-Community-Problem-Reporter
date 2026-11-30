@@ -730,7 +730,7 @@ app.post('/admin/reports/:id/assign', async (req, res) => {
   if (!staff_id) return res.status(400).json({ error: 'staff_id required' });
 
   try {
-    const result = await db.query(`UPDATE reports SET assigned_staff_id = $1, status = 'In Progress', progress_at = CURRENT_TIMESTAMP WHERE id = $2 RETURNING category, address, district`, [staff_id, id]);
+    const result = await db.query(`UPDATE reports SET assigned_staff_id = $1, status = 'In Progress', progress_at = CURRENT_TIMESTAMP, reviewed_at = COALESCE(reviewed_at, CURRENT_TIMESTAMP) WHERE id = $2 RETURNING category, address, district`, [staff_id, id]);
     if (result.rowCount === 0) return res.status(404).json({ error: 'Report not found' });
     
     // Notify the agent
@@ -779,12 +779,42 @@ app.get('/admin/reports', async (req, res) => {
   }
 });
 
-// Get all reports (filtered by user)
+// Get all reports (filtered by user) - includes assigned officer details (without contact numbers)
 // /reports: to handle client requests for /reports and it processes the request to interact with database/AI and returns a response
 app.get('/reports', authenticateToken, async (req, res) => {
   try {
-    const result = await db.query(`SELECT * FROM reports WHERE user_id = $1 ORDER BY created_at DESC`, [req.user.userId]);
+    const result = await db.query(`
+      SELECT 
+        r.id, r.user_id, r.category, r.description, r.department, r.lat, r.lng, 
+        r.address, r.status, r.image_url, r.resolution_image_url, r.assigned_staff_id, 
+        r.district, r.created_at, r.reviewed_at, r.progress_at, r.completed_at, r.solved_at,
+        s.name as staff_name, s.department as staff_department, s.district as staff_district
+      FROM reports r
+      LEFT JOIN staff s ON r.assigned_staff_id = s.id
+      WHERE r.user_id = $1 
+      ORDER BY r.created_at DESC
+    `, [req.user.userId]);
     res.json({ reports: result.rows });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Get single report live details for real-time Amazon-style tracking (NO contact numbers)
+app.get('/reports/:id', authenticateToken, async (req, res) => {
+  try {
+    const result = await db.query(`
+      SELECT 
+        r.id, r.user_id, r.category, r.description, r.department, r.lat, r.lng, 
+        r.address, r.status, r.image_url, r.resolution_image_url, r.assigned_staff_id, 
+        r.district, r.created_at, r.reviewed_at, r.progress_at, r.completed_at, r.solved_at,
+        s.name as staff_name, s.department as staff_department, s.district as staff_district
+      FROM reports r
+      LEFT JOIN staff s ON r.assigned_staff_id = s.id
+      WHERE r.id = $1
+    `, [req.params.id]);
+    if (result.rows.length === 0) return res.status(404).json({ error: 'Report not found' });
+    res.json({ report: result.rows[0] });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1196,7 +1226,7 @@ app.put('/reports/:id/reopen', authenticateToken, async (req, res) => {
 app.put('/admin/reports/:id/assign', async (req, res) => {
   const { staff_id } = req.body;
   try {
-    const result = await db.query(`UPDATE reports SET assigned_staff_id = $1, status = 'In Progress', progress_at = CURRENT_TIMESTAMP WHERE id = $2 RETURNING category, address`, [staff_id, req.params.id]);
+    const result = await db.query(`UPDATE reports SET assigned_staff_id = $1, status = 'In Progress', progress_at = CURRENT_TIMESTAMP, reviewed_at = COALESCE(reviewed_at, CURRENT_TIMESTAMP) WHERE id = $2 RETURNING category, address`, [staff_id, req.params.id]);
     
     // Notify the agent
     const staffRes = await db.query(`SELECT push_token FROM staff WHERE id = $1`, [staff_id]);

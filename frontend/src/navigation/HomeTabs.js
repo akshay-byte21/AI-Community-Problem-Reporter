@@ -3,41 +3,28 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import Icon from 'react-native-vector-icons/Ionicons';
 import HomeScreen from '../screens/HomeScreen';
 import ReportsScreen from '../screens/ReportsScreen';
-import MapScreen from '../screens/MapScreen';
 import TrackScreen from '../screens/TrackScreen';
 import ProfileScreen from '../screens/ProfileScreen';
-import { View, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 
 const Tab = createBottomTabNavigator();
 
 const CustomTabBarButton = ({ children, onPress }) => (
   <TouchableOpacity
-    style={{
-      top: -25,
-      justifyContent: 'center',
-      alignItems: 'center',
-      ...styles.shadow
-    }}
+    style={styles.fabContainer}
     onPress={onPress}
-    activeOpacity={0.8}
+    activeOpacity={0.85}
   >
-    <View style={{
-      width: 68,
-      height: 68,
-      borderRadius: 34,
-      backgroundColor: '#1B8C4A',
-      justifyContent: 'center',
-      alignItems: 'center',
-      borderWidth: 4,
-      borderColor: '#FAFAFA',
-    }}>
-      {children}
+    <View style={styles.fabOuterHalo}>
+      <View style={styles.fabInner}>
+        {children}
+      </View>
     </View>
   </TouchableOpacity>
 );
 
-// HomeTabs: to handle client requests for HomeTabs and it processes the request to interact with database/AI and returns a response
+// HomeTabs: Floating modern pill bottom navigation bar with central AI Camera Scan FAB
 const HomeTabs = () => {
   const navigation = useNavigation();
 
@@ -46,78 +33,120 @@ const HomeTabs = () => {
       screenOptions={{
         headerShown: false,
         tabBarShowLabel: true,
-        tabBarStyle: {
-          elevation: 5,
-          backgroundColor: '#ffffff',
-          height: 70,
-          paddingBottom: 10,
-          paddingTop: 10
+        tabBarActiveTintColor: '#059669',
+        tabBarInactiveTintColor: '#94A3B8',
+        tabBarLabelStyle: {
+          fontSize: 11,
+          fontWeight: '700',
+          marginBottom: Platform.OS === 'ios' ? 0 : 8,
         },
-        tabBarActiveTintColor: '#1B8C4A',
+        tabBarStyle: {
+          position: 'absolute',
+          bottom: 14,
+          left: 14,
+          right: 14,
+          elevation: 12,
+          backgroundColor: 'rgba(255, 255, 255, 0.98)',
+          borderRadius: 26,
+          height: 68,
+          paddingTop: 8,
+          borderTopWidth: 1,
+          borderWidth: 1,
+          borderColor: '#E2E8F0',
+          shadowColor: '#0F172A',
+          shadowOffset: { width: 0, height: 8 },
+          shadowOpacity: 0.12,
+          shadowRadius: 16,
+        },
       }}
     >
-      <Tab.Screen 
-        name="Home" 
-        component={HomeScreen} 
+      <Tab.Screen
+        name="Home"
+        component={HomeScreen}
         options={{
-          tabBarIcon: ({color}) => (<Icon name="home-outline" size={24} color={color} />)
+          tabBarIcon: ({ color, focused }) => (
+            <Icon name={focused ? 'home' : 'home-outline'} size={23} color={color} />
+          ),
         }}
       />
-      <Tab.Screen 
-        name="Reports" 
-        component={ReportsScreen} 
+      <Tab.Screen
+        name="Reports"
+        component={ReportsScreen}
         options={{
-          tabBarIcon: ({color}) => (<Icon name="list-outline" size={24} color={color} />)
-        }}
-      />
-      
-      {/* Center Camera Button */}
-      <Tab.Screen 
-        name="Capture" 
-        component={View} // Dummy component, handled by onPress
-        listeners={{
-          tabPress: e => {
-            e.preventDefault();
-            navigation.navigate('Camera');
-          }
-        }}
-        options={{
-          tabBarIcon: ({color}) => (<Icon name="camera" size={32} color="#fff" />),
-          tabBarButton: (props) => (
-            <CustomTabBarButton {...props} />
-          )
+          tabBarIcon: ({ color, focused }) => (
+            <Icon name={focused ? 'grid' : 'grid-outline'} size={22} color={color} />
+          ),
         }}
       />
 
-      <Tab.Screen 
-        name="Track" 
-        component={TrackScreen} 
+      {/* Center Floating AI Camera Button */}
+      <Tab.Screen
+        name="Capture"
+        component={View}
+        listeners={{
+          tabPress: (e) => {
+            e.preventDefault();
+            navigation.navigate('Camera');
+          },
+        }}
         options={{
-          tabBarIcon: ({color}) => (<Icon name="location-outline" size={24} color={color} />)
+          tabBarLabel: () => null,
+          tabBarIcon: () => <Icon name="camera" size={28} color="#FFFFFF" />,
+          tabBarButton: (props) => <CustomTabBarButton {...props} />,
         }}
       />
-      <Tab.Screen 
-        name="Profile" 
-        component={ProfileScreen} 
+
+      <Tab.Screen
+        name="Track"
+        component={TrackScreen}
         options={{
-          tabBarIcon: ({color}) => (<Icon name="person-outline" size={24} color={color} />)
+          tabBarIcon: ({ color, focused }) => (
+            <Icon name={focused ? 'compass' : 'compass-outline'} size={24} color={color} />
+          ),
+        }}
+      />
+      <Tab.Screen
+        name="Profile"
+        component={ProfileScreen}
+        options={{
+          tabBarIcon: ({ color, focused }) => (
+            <Icon name={focused ? 'person' : 'person-outline'} size={23} color={color} />
+          ),
         }}
       />
     </Tab.Navigator>
   );
-}
+};
 
 const styles = StyleSheet.create({
-  shadow: {
-    shadowColor: '#00aa00',
-    shadowOffset: {
-      width: 0,
-      height: 10,
-    },
-    shadowOpacity: 0.25,
-    shadowRadius: 3.5,
-    elevation: 5
-  }
+  fabContainer: {
+    top: -22,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  fabOuterHalo: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: '#F8FAFC',
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#059669',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.35,
+    shadowRadius: 12,
+    elevation: 10,
+  },
+  fabInner: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: '#059669',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 2,
+    borderColor: '#34D399',
+  },
 });
 
 export default HomeTabs;

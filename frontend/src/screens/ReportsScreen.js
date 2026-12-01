@@ -1,5 +1,16 @@
 import React, { useContext, useEffect, useState, useCallback } from 'react';
-import { View, Text, StyleSheet, SafeAreaView, TouchableOpacity, ScrollView, Image, ActivityIndicator, Platform, StatusBar } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  SafeAreaView,
+  TouchableOpacity,
+  ScrollView,
+  Image,
+  ActivityIndicator,
+  Platform,
+  StatusBar,
+} from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { AuthContext } from '../context/AuthContext';
@@ -7,16 +18,22 @@ import axios from 'axios';
 import { initDatabase, cacheReports, getCachedReports, getPendingReports } from '../services/sqliteService';
 import { initSyncManager, syncPendingReports, addSyncListener } from '../services/syncManager';
 
-// ReportsScreen: to handle client requests for ReportsScreen and it processes the request to interact with database/AI and returns a response
+const FILTER_OPTIONS = ['All', 'Road', 'Garbage', 'Water', 'Street Light', 'Others'];
+
 const ReportsScreen = ({ navigation, route }) => {
   const { userToken, API_URL } = useContext(AuthContext);
-  const [reports, setReports] = useState([]);
+  const [allReports, setAllReports] = useState([]);
   const [pendingReports, setPendingReports] = useState([]);
   const [loading, setLoading] = useState(true);
   const [isOfflineMode, setIsOfflineMode] = useState(false);
-  const filterCategory = route.params?.filter || null;
+  const [selectedFilter, setSelectedFilter] = useState(route.params?.filter || 'All');
 
-  // Initialize SQLite and background sync manager
+  useEffect(() => {
+    if (route.params?.filter) {
+      setSelectedFilter(route.params.filter);
+    }
+  }, [route.params?.filter]);
+
   useEffect(() => {
     initDatabase();
     if (userToken && API_URL) {
@@ -26,14 +43,13 @@ const ReportsScreen = ({ navigation, route }) => {
     }
   }, [userToken, API_URL]);
 
-  // Listen to sync changes to refresh list
   useEffect(() => {
     const unsub = addSyncListener(async () => {
       const pending = await getPendingReports();
       setPendingReports(pending);
       const cached = await getCachedReports();
       if (cached && cached.length > 0) {
-        setReports(cached);
+        setAllReports(cached);
       }
     });
     return unsub;
@@ -42,111 +58,114 @@ const ReportsScreen = ({ navigation, route }) => {
   useFocusEffect(
     useCallback(() => {
       fetchReports();
-    }, [filterCategory])
+    }, [])
   );
 
-  // fetchReports: to handle client requests for fetchReports and it processes the request to interact with database/AI and returns a response
   const fetchReports = async () => {
     try {
-      // 1. Immediately read from local SQLite cache for instant load
       const cached = await getCachedReports();
       if (cached && cached.length > 0) {
-        let list = cached;
-        if (filterCategory) {
-          if (filterCategory === 'Others') {
-            list = list.filter(r => !['Road', 'Garbage', 'Water', 'Street Light'].includes(r.category));
-          } else {
-            list = list.filter(r => r.category === filterCategory);
-          }
-        }
-        setReports(list);
+        setAllReports(cached);
         setLoading(false);
       }
 
-      // 2. Fetch pending offline reports
       const pending = await getPendingReports();
       setPendingReports(pending);
 
-      // 3. Fetch fresh data from network
       const res = await axios.get(`${API_URL}/reports`, {
         headers: { Authorization: `Bearer ${userToken}` },
-        timeout: 8000
+        timeout: 8000,
       });
-      let fetchedReports = res.data.reports || [];
+      const fetchedReports = res.data.reports || [];
       setIsOfflineMode(false);
-      
-      // Cache fresh reports into SQLite
       await cacheReports(fetchedReports);
-
-      if (filterCategory) {
-        if (filterCategory === 'Others') {
-          fetchedReports = fetchedReports.filter(r => !['Road', 'Garbage', 'Water', 'Street Light'].includes(r.category));
-        } else {
-          fetchedReports = fetchedReports.filter(r => r.category === filterCategory);
-        }
-      }
-      
-      setReports(fetchedReports);
+      setAllReports(fetchedReports);
     } catch (e) {
       console.warn('Network error, serving from SQLite cache:', e.message);
       setIsOfflineMode(true);
       const cached = await getCachedReports();
       if (cached && cached.length > 0) {
-        let list = cached;
-        if (filterCategory) {
-          if (filterCategory === 'Others') {
-            list = list.filter(r => !['Road', 'Garbage', 'Water', 'Street Light'].includes(r.category));
-          } else {
-            list = list.filter(r => r.category === filterCategory);
-          }
-        }
-        setReports(list);
+        setAllReports(cached);
       }
     } finally {
       setLoading(false);
     }
   };
 
-  // formatDateTime: to handle client requests for formatDateTime and it processes the request to interact with database/AI and returns a response
+  const reports = allReports.filter((r) => {
+    if (!selectedFilter || selectedFilter === 'All') return true;
+    if (selectedFilter === 'Others') {
+      return !['Road', 'Garbage', 'Water', 'Street Light'].includes(r.category);
+    }
+    return r.category === selectedFilter;
+  });
+
   const formatDateTime = (dateStr) => {
     if (!dateStr) return '';
     const reportDate = new Date(dateStr);
     return reportDate.toLocaleString('en-IN', {
       day: 'numeric',
       month: 'short',
-      year: 'numeric',
       hour: 'numeric',
       minute: '2-digit',
-      hour12: true
+      hour12: true,
     });
   };
 
-  if (loading && reports.length === 0 && pendingReports.length === 0) {
+  const getStatusTheme = (status) => {
+    if (status === 'Completed' || status === 'Solved') {
+      return { bg: '#DCFCE7', dot: '#16A34A', text: '#15803D' };
+    }
+    if (status === 'In Progress') {
+      return { bg: '#FFEDD5', dot: '#EA580C', text: '#C2410C' };
+    }
+    return { bg: '#FEF3C7', dot: '#D97706', text: '#B45309' };
+  };
+
+  if (loading && allReports.length === 0 && pendingReports.length === 0) {
     return (
       <View style={styles.loaderContainer}>
-        <ActivityIndicator size="large" color="#1B8C4A" />
+        <ActivityIndicator size="large" color="#059669" />
       </View>
     );
   }
 
   return (
     <SafeAreaView style={styles.container}>
+      {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity onPress={() => navigation.goBack()} style={styles.iconButton}>
-          <Ionicons name="arrow-back" size={24} color="#111827" />
+          <Ionicons name="arrow-back" size={22} color="#0F172A" />
         </TouchableOpacity>
         <View style={{ alignItems: 'center' }}>
-          <Text style={styles.headerTitle}>{filterCategory ? `${filterCategory} Reports` : 'All Reports'}</Text>
-          {isOfflineMode && (
-            <Text style={styles.offlineSubtitle}>⚡ SQLite Offline Mode</Text>
-          )}
+          <Text style={styles.headerTitle}>All Reports ({reports.length})</Text>
+          {isOfflineMode && <Text style={styles.offlineSubtitle}>⚡ Offline SQLite Mode</Text>}
         </View>
         <View style={{ width: 40 }} />
       </View>
 
+      {/* Filter Pills */}
+      <View style={styles.filterBarWrapper}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterBar}>
+          {FILTER_OPTIONS.map((cat) => {
+            const active = selectedFilter === cat;
+            return (
+              <TouchableOpacity
+                key={cat}
+                style={[styles.filterPill, active && styles.filterPillActive]}
+                onPress={() => setSelectedFilter(cat)}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.filterPillText, active && styles.filterPillTextActive]}>{cat}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+      </View>
+
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {/* Pending Offline Reports Section */}
-        {pendingReports.length > 0 && !filterCategory && (
+        {/* Pending Offline Reports */}
+        {pendingReports.length > 0 && selectedFilter === 'All' && (
           <View style={styles.pendingSection}>
             <Text style={styles.sectionTitle}>Queued for Auto-Sync ({pendingReports.length})</Text>
             {pendingReports.map((item, idx) => (
@@ -155,66 +174,88 @@ const ReportsScreen = ({ navigation, route }) => {
                   {item.image_uri ? (
                     <Image source={{ uri: item.image_uri }} style={styles.reportImage} />
                   ) : (
-                    <Ionicons name="image-outline" size={30} color="#9CA3AF" />
+                    <Ionicons name="image-outline" size={28} color="#94A3B8" />
                   )}
                 </View>
                 <View style={styles.reportDetails}>
                   <Text style={styles.reportTitle}>{item.category || 'Civic Issue'}</Text>
                   <View style={styles.locationRow}>
-                    <Ionicons name="location-sharp" size={14} color="#6B7280" />
+                    <Ionicons name="location-sharp" size={13} color="#64748B" />
                     <Text style={styles.reportLocation} numberOfLines={1}>{item.address || 'GPS Tagged'}</Text>
                   </View>
                   <View style={[styles.statusBadge, { backgroundColor: '#FEF3C7' }]}>
                     <Ionicons name="cloud-upload-outline" size={12} color="#D97706" style={{ marginRight: 4 }} />
-                    <Text style={[styles.statusText, { color: '#D97706' }]}>Saved Offline (Syncing)</Text>
+                    <Text style={[styles.statusText, { color: '#B45309' }]}>Saved Offline (Syncing)</Text>
                   </View>
-                </View>
-                <View style={styles.timeContainer}>
-                  <Text style={styles.timeText}>{formatDateTime(item.created_at)}</Text>
                 </View>
               </View>
             ))}
           </View>
         )}
 
-        {/* Regular / Cached Reports Section */}
-        <View style={styles.reportsContainer}>
-          {reports.length > 0 ? reports.map((report, idx) => (
-            <TouchableOpacity key={idx} style={styles.reportCard} onPress={() => navigation.navigate('StatusDetails', { report })}>
-              <View style={styles.reportImageContainer}>
-                {report.image_url ? (
-                  <Image source={{uri: report.image_url.startsWith('http') ? report.image_url : `${API_URL}${report.image_url}`}} style={styles.reportImage} />
-                ) : (
-                  <Ionicons name="image-outline" size={30} color="#9CA3AF" />
-                )}
-              </View>
-              
-              <View style={styles.reportDetails}>
-                <Text style={styles.reportTitle}>{report.category || 'Unknown Category'}</Text>
-                
-                <View style={styles.locationRow}>
-                  <Ionicons name="location-sharp" size={14} color="#6B7280" />
-                  <Text style={styles.reportLocation} numberOfLines={1}>{report.address || 'Unknown Location'}</Text>
+        {/* Reports List */}
+        {reports.length > 0 ? (
+          reports.map((report, idx) => {
+            const st = getStatusTheme(report.status);
+            return (
+              <TouchableOpacity
+                key={report.id || idx}
+                style={styles.reportCard}
+                onPress={() => navigation.navigate('StatusDetails', { report })}
+                activeOpacity={0.85}
+              >
+                <View style={styles.reportImageContainer}>
+                  {report.image_url ? (
+                    <Image
+                      source={{
+                        uri: report.image_url.startsWith('http')
+                          ? report.image_url
+                          : `${API_URL}${report.image_url}`,
+                      }}
+                      style={styles.reportImage}
+                    />
+                  ) : (
+                    <Ionicons name="image-outline" size={28} color="#94A3B8" />
+                  )}
                 </View>
 
-                <View style={styles.statusBadge}>
-                  <View style={[styles.statusDot, { backgroundColor: (report.status === 'Completed' || report.status === 'Solved') ? '#10B981' : '#F59E0B' }]} />
-                  <Text style={[styles.statusText, { color: (report.status === 'Completed' || report.status === 'Solved') ? '#10B981' : '#F59E0B' }]}>
-                    {report.status || 'Pending'}
-                  </Text>
+                <View style={styles.reportDetails}>
+                  <View style={styles.reportTopRow}>
+                    <Text style={styles.reportTitle} numberOfLines={1}>
+                      #{report.id} • {report.category || 'Civic Issue'}
+                    </Text>
+                    <Text style={styles.timeText}>{formatDateTime(report.created_at)}</Text>
+                  </View>
+
+                  <View style={styles.locationRow}>
+                    <Ionicons name="location-sharp" size={13} color="#64748B" />
+                    <Text style={styles.reportLocation} numberOfLines={1}>
+                      {report.district ? `${report.district} • ` : ''}
+                      {report.address ? report.address.split('\n')[0] : 'Location Recorded'}
+                    </Text>
+                  </View>
+
+                  <View style={styles.reportFooterRow}>
+                    <View style={[styles.statusBadge, { backgroundColor: st.bg }]}>
+                      <View style={[styles.statusDot, { backgroundColor: st.dot }]} />
+                      <Text style={[styles.statusText, { color: st.text }]}>{report.status || 'Pending'}</Text>
+                    </View>
+                    <Ionicons name="chevron-forward" size={16} color="#94A3B8" />
+                  </View>
                 </View>
-              </View>
-              
-              <View style={styles.timeContainer}>
-                <Text style={styles.timeText}>{formatDateTime(report.created_at)}</Text>
-              </View>
-            </TouchableOpacity>
-          )) : (
-            pendingReports.length === 0 && (
-              <Text style={styles.noReportsText}>No reports found.</Text>
-            )
-          )}
-        </View>
+              </TouchableOpacity>
+            );
+          })
+        ) : (
+          pendingReports.length === 0 && (
+            <View style={styles.emptyBox}>
+              <Ionicons name="folder-open-outline" size={44} color="#94A3B8" />
+              <Text style={styles.noReportsText}>No reports in "{selectedFilter}"</Text>
+            </View>
+          )
+        )}
+
+        <View style={{ height: 110 }} />
       </ScrollView>
     </SafeAreaView>
   );
@@ -223,14 +264,14 @@ const ReportsScreen = ({ navigation, route }) => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#FAFAFA',
+    backgroundColor: '#F8FAFC',
     paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight : 0,
   },
   loaderContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#fff',
+    backgroundColor: '#F8FAFC',
   },
   header: {
     flexDirection: 'row',
@@ -239,22 +280,57 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#F3F4F6',
-    backgroundColor: '#fff',
+    borderBottomColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
   },
   iconButton: {
-    padding: 8,
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: '#F1F5F9',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   headerTitle: {
     fontSize: 18,
-    fontWeight: 'bold',
-    color: '#111827',
+    fontWeight: '800',
+    color: '#0F172A',
   },
   offlineSubtitle: {
-    fontSize: 10,
+    fontSize: 10.5,
     color: '#D97706',
-    fontWeight: '600',
-    marginTop: 1,
+    fontWeight: '700',
+    marginTop: 2,
+  },
+  filterBarWrapper: {
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  filterBar: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    gap: 8,
+  },
+  filterPill: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 20,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  filterPillActive: {
+    backgroundColor: '#059669',
+    borderColor: '#059669',
+  },
+  filterPillText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  filterPillTextActive: {
+    color: '#FFFFFF',
   },
   content: {
     padding: 16,
@@ -263,41 +339,41 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   sectionTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#4B5563',
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#64748B',
     marginBottom: 10,
     textTransform: 'uppercase',
-    letterSpacing: 0.5,
+    letterSpacing: 0.6,
   },
   pendingCard: {
     borderLeftWidth: 4,
     borderLeftColor: '#F59E0B',
-    backgroundColor: '#FFFDF9',
-  },
-  reportsContainer: {
-    flex: 1,
+    backgroundColor: '#FFFDF5',
   },
   reportCard: {
     flexDirection: 'row',
-    backgroundColor: '#fff',
-    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
     padding: 12,
     marginBottom: 12,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
-    shadowRadius: 2,
+    shadowRadius: 8,
     elevation: 2,
     alignItems: 'center',
   },
   reportImageContainer: {
-    width: 60,
-    height: 60,
-    borderRadius: 8,
-    backgroundColor: '#F3F4F6',
+    width: 72,
+    height: 72,
+    borderRadius: 14,
+    backgroundColor: '#F1F5F9',
     justifyContent: 'center',
     alignItems: 'center',
+    marginRight: 14,
     overflow: 'hidden',
   },
   reportImage: {
@@ -306,34 +382,48 @@ const styles = StyleSheet.create({
   },
   reportDetails: {
     flex: 1,
-    marginLeft: 12,
-    justifyContent: 'center',
+  },
+  reportTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 4,
   },
   reportTitle: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: '#111827',
-    marginBottom: 4,
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#0F172A',
+    flex: 1,
+    marginRight: 6,
+  },
+  timeText: {
+    fontSize: 11,
+    color: '#94A3B8',
+    fontWeight: '600',
   },
   locationRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 6,
+    marginBottom: 8,
   },
   reportLocation: {
     fontSize: 12,
-    color: '#6B7280',
+    color: '#64748B',
     marginLeft: 4,
     flex: 1,
+    fontWeight: '500',
+  },
+  reportFooterRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
   },
   statusBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    alignSelf: 'flex-start',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
     borderRadius: 12,
-    backgroundColor: '#F3F4F6',
   },
   statusDot: {
     width: 6,
@@ -343,22 +433,22 @@ const styles = StyleSheet.create({
   },
   statusText: {
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: '700',
   },
-  timeContainer: {
-    justifyContent: 'flex-end',
-    alignItems: 'flex-end',
-    marginLeft: 8,
-  },
-  timeText: {
-    fontSize: 10,
-    color: '#9CA3AF',
+  emptyBox: {
+    marginTop: 40,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 36,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
   },
   noReportsText: {
-    textAlign: 'center',
-    marginTop: 40,
-    color: '#6B7280',
-    fontSize: 16,
+    marginTop: 12,
+    color: '#475569',
+    fontSize: 15,
+    fontWeight: '700',
   },
 });
 

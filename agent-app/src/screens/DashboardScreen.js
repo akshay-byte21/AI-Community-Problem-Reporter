@@ -1,34 +1,44 @@
 import React, { useState, useEffect, useContext, useCallback } from 'react';
-import { View, Text, FlatList, TouchableOpacity, StyleSheet, RefreshControl, SafeAreaView, Platform, StatusBar } from 'react-native';
+import {
+  View,
+  Text,
+  FlatList,
+  TouchableOpacity,
+  StyleSheet,
+  RefreshControl,
+  SafeAreaView,
+  Platform,
+  StatusBar,
+  Image,
+  ImageBackground,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { AuthContext } from '../context/AuthContext';
 import axios from 'axios';
 import { initDatabase, cacheAssignedTasks, getCachedTasks, getPendingResolutions } from '../services/sqliteService';
 import { initSyncManager, syncPendingResolutions, addSyncListener } from '../services/syncManager';
 
-// DashboardScreen: to handle client requests for DashboardScreen and it processes the request to interact with database/AI and returns a response
 const DashboardScreen = ({ navigation }) => {
   const { userToken, agent, logout, API_URL } = useContext(AuthContext);
   const [reports, setReports] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
   const [isOfflineLoaded, setIsOfflineLoaded] = useState(false);
   const [pendingSyncIds, setPendingSyncIds] = useState(new Set());
+  const [activeFilter, setActiveFilter] = useState('All');
 
-  // Initialize SQLite and background sync manager
   useEffect(() => {
     initDatabase();
     if (userToken && API_URL) {
       const unsub = initSyncManager(userToken, API_URL);
-      // Trigger immediate sync of any pending resolutions on dashboard open
       syncPendingResolutions(userToken, API_URL);
       return unsub;
     }
   }, [userToken, API_URL]);
 
-  // Listen to sync changes to refresh list and badge
   useEffect(() => {
     const unsub = addSyncListener(async () => {
       const pending = await getPendingResolutions();
-      setPendingSyncIds(new Set(pending.map(p => p.report_id)));
+      setPendingSyncIds(new Set(pending.map((p) => p.report_id)));
     });
     return unsub;
   }, []);
@@ -36,26 +46,22 @@ const DashboardScreen = ({ navigation }) => {
   const fetchReports = useCallback(async () => {
     try {
       setRefreshing(true);
-      // 1. First load from local SQLite cache instantly
       const cached = await getCachedTasks();
       if (cached && cached.length > 0) {
         setReports(cached);
       }
 
-      // Check pending sync queue
       const pending = await getPendingResolutions();
-      setPendingSyncIds(new Set(pending.map(p => p.report_id)));
+      setPendingSyncIds(new Set(pending.map((p) => p.report_id)));
 
-      // 2. Fetch fresh data from network
       const res = await axios.get(`${API_URL}/agent/reports`, {
         headers: { Authorization: `Bearer ${userToken}` },
-        timeout: 8000
+        timeout: 8000,
       });
 
       if (res.data) {
         setReports(res.data);
         setIsOfflineLoaded(false);
-        // 3. Cache into SQLite for offline access
         await cacheAssignedTasks(res.data);
       }
     } catch (e) {
@@ -75,73 +81,513 @@ const DashboardScreen = ({ navigation }) => {
     return unsubscribe;
   }, [navigation, fetchReports]);
 
+  const activeTasks = reports.filter((r) => r.status !== 'Solved' && r.status !== 'Pending Verification' && r.status !== 'Completed');
+  const resolvedTasks = reports.filter((r) => r.status === 'Solved' || r.status === 'Pending Verification' || r.status === 'Completed');
+
+  const displayedReports = reports.filter((r) => {
+    if (activeFilter === 'Active') {
+      return r.status !== 'Solved' && r.status !== 'Pending Verification' && r.status !== 'Completed';
+    }
+    if (activeFilter === 'Completed') {
+      return r.status === 'Solved' || r.status === 'Pending Verification' || r.status === 'Completed';
+    }
+    return true;
+  });
+
+  const getStatusStyle = (status) => {
+    if (status === 'Solved' || status === 'Pending Verification' || status === 'Completed') {
+      return { accent: '#10B981', bg: '#DCFCE7', text: '#047857' };
+    }
+    return { accent: '#F59E0B', bg: '#FEF3C7', text: '#B45309' };
+  };
+
   const renderItem = ({ item }) => {
     const isQueued = pendingSyncIds.has(item.id);
+    const st = getStatusStyle(item.status);
 
     return (
-      <TouchableOpacity 
-        style={styles.card}
+      <TouchableOpacity
+        style={[styles.card, { borderLeftColor: st.accent }]}
         onPress={() => navigation.navigate('Resolution', { report: item })}
+        activeOpacity={0.85}
       >
-        <View style={styles.header}>
-          <Text style={styles.category}>{item.category}</Text>
+        <View style={styles.cardTopRow}>
+          <View style={styles.ticketTag}>
+            <Text style={styles.ticketTagText}>Task #{item.id}</Text>
+          </View>
+
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             {isQueued && (
-              <Text style={styles.queuedBadge}>⏳ Syncing...</Text>
+              <View style={styles.queuedPill}>
+                <Ionicons name="cloud-upload-outline" size={11} color="#4338CA" />
+                <Text style={styles.queuedText}>Syncing</Text>
+              </View>
             )}
-            <Text style={[styles.status, item.status === 'Solved' || item.status === 'Pending Verification' ? styles.statusGreen : styles.statusOrange]}>
-              {item.status}
+            <View style={[styles.statusPill, { backgroundColor: st.bg }]}>
+              <Text style={[styles.statusText, { color: st.text }]}>● {item.status}</Text>
+            </View>
+          </View>
+        </View>
+
+        <View style={styles.cardBodyRow}>
+          {item.image_url ? (
+            <Image
+              source={{
+                uri: item.image_url.startsWith('http') ? item.image_url : `${API_URL}${item.image_url}`,
+              }}
+              style={styles.thumbImage}
+            />
+          ) : (
+            <View style={styles.thumbPlaceholder}>
+              <Ionicons name="camera-outline" size={24} color="#94A3B8" />
+            </View>
+          )}
+
+          <View style={{ flex: 1 }}>
+            <Text style={styles.category}>{item.category}</Text>
+            <Text style={styles.desc} numberOfLines={2}>
+              {item.description || 'Inspect site and upload resolution proof.'}
             </Text>
           </View>
         </View>
-        <Text style={styles.desc} numberOfLines={2}>{item.description}</Text>
-        <Text style={styles.address}>📍 {item.address || 'Location provided'}</Text>
+
+        <View style={styles.addressRow}>
+          <Ionicons name="location-sharp" size={14} color="#059669" />
+          <Text style={styles.address} numberOfLines={1}>
+            {item.district ? `${item.district} • ` : ''}
+            {item.address ? item.address.split('\n')[0] : 'GPS Location Tagged'}
+          </Text>
+        </View>
+
+        <View style={styles.cardFooter}>
+          <Text style={styles.geofenceHint}>🛡 10m Geofence Check</Text>
+          <View style={styles.inspectBtn}>
+            <Text style={styles.inspectBtnText}>Inspect & Resolve</Text>
+            <Ionicons name="arrow-forward" size={14} color="#0F172A" />
+          </View>
+        </View>
       </TouchableOpacity>
     );
   };
 
   return (
     <SafeAreaView style={styles.container}>
-      <View style={styles.topBar}>
-        <View>
-          <Text style={styles.title}>My Assigned Tasks</Text>
-          {isOfflineLoaded && (
-            <Text style={styles.offlineNotice}>⚡ Showing SQLite cached tasks</Text>
+      {/* Deep Slate Command Header */}
+      <ImageBackground
+        source={require('../../assets/agent_hero_banner.jpg')}
+        style={styles.headerBanner}
+        resizeMode="cover"
+      >
+        <View style={styles.headerOverlay}>
+          <View style={styles.topBar}>
+            <View style={styles.agentIdentity}>
+              <View style={styles.avatarCircle}>
+                <Text style={styles.avatarInitial}>
+                  {(agent?.name || 'A').charAt(0).toUpperCase()}
+                </Text>
+              </View>
+              <View style={{ marginLeft: 12, flex: 1 }}>
+                <Text style={styles.agentName} numberOfLines={1}>
+                  Agent {agent?.name || 'Officer'}
+                </Text>
+                <Text style={styles.agentMeta} numberOfLines={1}>
+                  {agent?.district ? `📍 ${agent.district}` : 'Municipal Duty'} • {agent?.department || 'Field Ops'}
+                </Text>
+              </View>
+            </View>
+
+            <TouchableOpacity onPress={logout} style={styles.logoutBtn} activeOpacity={0.8}>
+              <Ionicons name="log-out-outline" size={18} color="#FCA5A5" />
+            </TouchableOpacity>
+          </View>
+
+          {isOfflineLoaded ? (
+            <View style={styles.offlineBadge}>
+              <Ionicons name="flash" size={12} color="#FCD34D" />
+              <Text style={styles.offlineBadgeText}>OFFLINE SQLITE CACHE ACTIVE</Text>
+            </View>
+          ) : (
+            <View style={styles.onlineBadge}>
+              <View style={styles.liveDot} />
+              <Text style={styles.onlineBadgeText}>LIVE DISPATCH CONNECTED</Text>
+            </View>
           )}
         </View>
-        <TouchableOpacity onPress={logout}><Text style={styles.logout}>Logout</Text></TouchableOpacity>
+      </ImageBackground>
+
+      {/* Overlapping Tactical Stats Strip */}
+      <View style={styles.statsStrip}>
+        <View style={styles.statTile}>
+          <Text style={styles.statNumber}>{reports.length}</Text>
+          <Text style={styles.statLabel}>Total Tasks</Text>
+        </View>
+        <View style={[styles.statTile, styles.statBorder]}>
+          <Text style={[styles.statNumber, { color: '#D97706' }]}>{activeTasks.length}</Text>
+          <Text style={styles.statLabel}>Active</Text>
+        </View>
+        <View style={styles.statTile}>
+          <Text style={[styles.statNumber, { color: '#10B981' }]}>{resolvedTasks.length}</Text>
+          <Text style={styles.statLabel}>Verified</Text>
+        </View>
       </View>
-      <Text style={styles.welcome}>Welcome, Agent {agent?.name}</Text>
-      
+
+      {/* Filter Tabs */}
+      <View style={styles.filterRow}>
+        {['All', 'Active', 'Completed'].map((tab) => {
+          const active = activeFilter === tab;
+          return (
+            <TouchableOpacity
+              key={tab}
+              style={[styles.filterPill, active && styles.filterPillActive]}
+              onPress={() => setActiveFilter(tab)}
+            >
+              <Text style={[styles.filterText, active && styles.filterTextActive]}>{tab}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
       <FlatList
-        data={reports}
-        keyExtractor={item => item.id.toString()}
+        data={displayedReports}
+        keyExtractor={(item) => item.id.toString()}
         renderItem={renderItem}
-        contentContainerStyle={{ padding: 15 }}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={fetchReports} />}
-        ListEmptyComponent={<Text style={styles.empty}>No assigned tasks currently.</Text>}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 30 }}
+        showsVerticalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={fetchReports} tintColor="#059669" />}
+        ListEmptyComponent={
+          <View style={styles.emptyBox}>
+            <Ionicons name="checkmark-done-circle-outline" size={48} color="#94A3B8" />
+            <Text style={styles.emptyTitle}>No {activeFilter.toLowerCase()} tasks</Text>
+            <Text style={styles.emptySub}>Pull down to refresh live dispatches from your district office.</Text>
+          </View>
+        }
       />
     </SafeAreaView>
   );
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f9f9f9', paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight : 0 },
-  topBar: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 20, paddingTop: 20, paddingBottom: 10, alignItems: 'center' },
-  title: { fontSize: 24, fontWeight: 'bold', color: '#333' },
-  offlineNotice: { fontSize: 11, color: '#d97706', fontWeight: '600', marginTop: 2 },
-  logout: { color: '#ef4444', fontWeight: 'bold' },
-  welcome: { paddingHorizontal: 20, fontSize: 16, color: '#666', marginBottom: 10 },
-  card: { backgroundColor: '#fff', padding: 15, borderRadius: 10, marginBottom: 15, elevation: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.1, shadowRadius: 2 },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
-  category: { fontWeight: 'bold', fontSize: 16, color: '#1f2937' },
-  status: { fontWeight: 'bold', fontSize: 12, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 12, overflow: 'hidden' },
-  statusOrange: { backgroundColor: '#fef3c7', color: '#d97706' },
-  statusGreen: { backgroundColor: '#d1fae5', color: '#059669' },
-  queuedBadge: { backgroundColor: '#e0e7ff', color: '#4338ca', fontSize: 11, fontWeight: 'bold', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 10, overflow: 'hidden' },
-  desc: { color: '#4b5563', marginBottom: 10 },
-  address: { color: '#6b7280', fontSize: 12 },
-  empty: { textAlign: 'center', marginTop: 50, color: '#9ca3af' }
+  container: {
+    flex: 1,
+    backgroundColor: '#F8FAFC',
+    paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight : 0,
+  },
+  headerBanner: {
+    backgroundColor: '#0F172A',
+    paddingBottom: 34,
+  },
+  headerOverlay: {
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    paddingHorizontal: 18,
+    paddingTop: 16,
+    paddingBottom: 14,
+  },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  agentIdentity: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    marginRight: 10,
+  },
+  avatarCircle: {
+    width: 46,
+    height: 46,
+    borderRadius: 15,
+    backgroundColor: '#10B981',
+    borderWidth: 2,
+    borderColor: '#6EE7B7',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  avatarInitial: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  agentName: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
+  agentMeta: {
+    fontSize: 12,
+    color: '#CBD5E1',
+    marginTop: 2,
+    fontWeight: '500',
+  },
+  logoutBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: 'rgba(239, 68, 68, 0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(248, 113, 113, 0.35)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  onlineBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    backgroundColor: 'rgba(16, 185, 129, 0.16)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(52, 211, 153, 0.35)',
+  },
+  liveDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#34D399',
+    marginRight: 6,
+  },
+  onlineBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#A7F3D0',
+    letterSpacing: 0.6,
+  },
+  offlineBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    backgroundColor: 'rgba(245, 158, 11, 0.2)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 14,
+    gap: 5,
+  },
+  offlineBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#FDE68A',
+  },
+
+  // Stats Strip
+  statsStrip: {
+    flexDirection: 'row',
+    backgroundColor: '#FFFFFF',
+    marginHorizontal: 16,
+    marginTop: -24,
+    marginBottom: 14,
+    borderRadius: 18,
+    paddingVertical: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    elevation: 5,
+  },
+  statTile: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  statBorder: {
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  statNumber: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  statLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#64748B',
+    marginTop: 2,
+  },
+
+  // Filter Row
+  filterRow: {
+    flexDirection: 'row',
+    paddingHorizontal: 16,
+    marginBottom: 12,
+    gap: 8,
+  },
+  filterPill: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 20,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  filterPillActive: {
+    backgroundColor: '#0F172A',
+    borderColor: '#0F172A',
+  },
+  filterText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  filterTextActive: {
+    color: '#FFFFFF',
+  },
+
+  // Task Card
+  card: {
+    backgroundColor: '#FFFFFF',
+    padding: 15,
+    borderRadius: 18,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderLeftWidth: 5,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  cardTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  ticketTag: {
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  ticketTagText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: '#475569',
+  },
+  statusPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  statusText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  queuedPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#E0E7FF',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 10,
+    gap: 4,
+  },
+  queuedText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#4338CA',
+  },
+  cardBodyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  thumbImage: {
+    width: 60,
+    height: 60,
+    borderRadius: 12,
+    marginRight: 12,
+    backgroundColor: '#F1F5F9',
+  },
+  thumbPlaceholder: {
+    width: 60,
+    height: 60,
+    borderRadius: 12,
+    marginRight: 12,
+    backgroundColor: '#F1F5F9',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  category: {
+    fontWeight: '800',
+    fontSize: 16,
+    color: '#0F172A',
+    marginBottom: 3,
+  },
+  desc: {
+    color: '#475569',
+    fontSize: 12.5,
+    lineHeight: 17,
+  },
+  addressRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 10,
+    gap: 5,
+  },
+  address: {
+    color: '#334155',
+    fontSize: 12,
+    fontWeight: '600',
+    flex: 1,
+  },
+  cardFooter: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 12,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+  },
+  geofenceHint: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#64748B',
+  },
+  inspectBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#ECFDF5',
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 10,
+    gap: 5,
+  },
+  inspectBtnText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#065F46',
+  },
+  emptyBox: {
+    marginTop: 40,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 36,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  emptyTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#1E293B',
+    marginTop: 12,
+  },
+  emptySub: {
+    fontSize: 12.5,
+    color: '#64748B',
+    textAlign: 'center',
+    marginTop: 4,
+    lineHeight: 18,
+  },
 });
 
 export default DashboardScreen;

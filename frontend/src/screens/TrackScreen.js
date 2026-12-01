@@ -1,25 +1,34 @@
-import React, { useContext, useEffect, useState, useCallback } from 'react';
-import { View, Text, StyleSheet, SafeAreaView, TouchableOpacity, ScrollView, RefreshControl } from 'react-native';
+import React, { useContext, useState, useCallback } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  SafeAreaView,
+  TouchableOpacity,
+  ScrollView,
+  RefreshControl,
+  Platform,
+  StatusBar,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import axios from 'axios';
 import { AuthContext } from '../context/AuthContext';
 import { useFocusEffect } from '@react-navigation/native';
 
-// TrackScreen: to handle client requests for TrackScreen and it processes the request to interact with database/AI and returns a response
 const TrackScreen = ({ navigation }) => {
   const { userToken, API_URL } = useContext(AuthContext);
   const [reports, setReports] = useState([]);
   const [activeTab, setActiveTab] = useState('Active');
   const [refreshing, setRefreshing] = useState(false);
 
-  // fetchReports: to handle client requests for fetchReports and it processes the request to interact with database/AI and returns a response
   const fetchReports = async () => {
     try {
       const res = await axios.get(`${API_URL}/reports`, {
-        headers: { Authorization: `Bearer ${userToken}` }
+        headers: { Authorization: `Bearer ${userToken}` },
       });
-      // Sort by newest first
-      const sorted = res.data.reports.sort((a,b) => new Date(b.created_at) - new Date(a.created_at));
+      const sorted = (res.data.reports || []).sort(
+        (a, b) => new Date(b.created_at) - new Date(a.created_at)
+      );
       setReports(sorted);
     } catch (e) {
       console.error(e);
@@ -32,99 +41,139 @@ const TrackScreen = ({ navigation }) => {
     }, [userToken])
   );
 
-  // onRefresh: to handle client requests for onRefresh and it processes the request to interact with database/AI and returns a response
   const onRefresh = async () => {
     setRefreshing(true);
     await fetchReports();
     setRefreshing(false);
   };
 
-  const filteredReports = reports.filter(r => {
-    if (activeTab === 'Active') {
-      return r.status !== 'Completed' && r.status !== 'Solved';
-    } else {
-      return r.status === 'Completed' || r.status === 'Solved';
+  const activeList = reports.filter((r) => r.status !== 'Completed' && r.status !== 'Solved');
+  const solvedList = reports.filter((r) => r.status === 'Completed' || r.status === 'Solved');
+  const filteredReports = activeTab === 'Active' ? activeList : solvedList;
+
+  const getAccent = (status) => {
+    if (status === 'Solved' || status === 'Completed') return '#16A34A';
+    if (status === 'In Progress') return '#EA580C';
+    return '#D97706';
+  };
+
+  const getBadgeStyle = (status) => {
+    if (status === 'Solved' || status === 'Completed') {
+      return { bg: '#DCFCE7', text: '#15803D' };
     }
-  });
+    if (status === 'In Progress') {
+      return { bg: '#FFEDD5', text: '#C2410C' };
+    }
+    return { bg: '#FEF3C7', text: '#B45309' };
+  };
 
   return (
     <SafeAreaView style={styles.container}>
+      {/* Header */}
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>My Complaints</Text>
+        <Text style={styles.headerTitle}>Live Complaint Tracker</Text>
+        <View style={styles.liveSubRow}>
+          <View style={styles.liveDot} />
+          <Text style={styles.liveSubText}>Real-time municipal status</Text>
+        </View>
       </View>
 
-      <View style={styles.tabContainer}>
-        <TouchableOpacity 
-          style={[styles.tab, activeTab === 'Active' && styles.activeTab]}
-          onPress={() => setActiveTab('Active')}
-        >
-          <Text style={[styles.tabText, activeTab === 'Active' && styles.activeTabText]}>Active</Text>
-        </TouchableOpacity>
-        <TouchableOpacity 
-          style={[styles.tab, activeTab === 'Solved' && styles.activeTab]}
-          onPress={() => setActiveTab('Solved')}
-        >
-          <Text style={[styles.tabText, activeTab === 'Solved' && styles.activeTabText]}>Solved</Text>
-        </TouchableOpacity>
+      {/* Segmented Pill Toggle */}
+      <View style={styles.segmentedWrapper}>
+        <View style={styles.segmentedTrack}>
+          <TouchableOpacity
+            style={[styles.segmentBtn, activeTab === 'Active' && styles.segmentBtnActive]}
+            onPress={() => setActiveTab('Active')}
+            activeOpacity={0.8}
+          >
+            <Text style={[styles.segmentText, activeTab === 'Active' && styles.segmentTextActive]}>
+              Active ({activeList.length})
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.segmentBtn, activeTab === 'Solved' && styles.segmentBtnActive]}
+            onPress={() => setActiveTab('Solved')}
+            activeOpacity={0.8}
+          >
+            <Text style={[styles.segmentText, activeTab === 'Solved' && styles.segmentTextActive]}>
+              Resolved ({solvedList.length})
+            </Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
-      <ScrollView 
+      <ScrollView
         contentContainerStyle={styles.content}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#1B8C4A" />}
+        showsVerticalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#059669" />}
       >
         {filteredReports.map((report, idx) => {
-          // Simulate alternating card styles if needed, or based on status
-          // In mockup: first is green bg, second is white bg. Let's make "Pending" green, others white for distinction.
-          const isPending = report.status === 'Pending' || report.status === 'Under Review';
-          const cardStyle = isPending ? styles.cardGreen : styles.cardWhite;
-          const textPrimary = isPending ? '#fff' : '#111827';
-          const textSecondary = isPending ? 'rgba(255,255,255,0.8)' : '#6B7280';
-          const iconBg = isPending ? 'rgba(255,255,255,0.2)' : '#F3F4F6';
-          const iconColor = isPending ? '#fff' : '#1B8C4A';
-          const badgeBg = isPending ? '#fff' : '#1B8C4A';
-          const badgeColor = isPending ? '#1B8C4A' : '#fff';
-
-          // Extract date correctly
+          const accent = getAccent(report.status);
+          const badge = getBadgeStyle(report.status);
           const dateObj = new Date(report.created_at);
-          const dateStr = dateObj.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-          const fakeId = `CPR${dateObj.getTime().toString().substring(5, 10)}`;
+          const dateStr = dateObj.toLocaleDateString('en-IN', {
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric',
+          });
 
           return (
-            <TouchableOpacity 
-              key={report.id || idx} 
-              style={[styles.card, cardStyle]}
+            <TouchableOpacity
+              key={report.id || idx}
+              style={[styles.card, { borderLeftColor: accent }]}
               onPress={() => navigation.navigate('StatusDetails', { report })}
-              activeOpacity={0.8}
+              activeOpacity={0.85}
             >
-              <View style={styles.cardHeader}>
-                <View style={[styles.iconBox, { backgroundColor: iconBg }]}>
-                  <Ionicons name="document-text" size={24} color={iconColor} />
+              <View style={styles.cardTop}>
+                <View style={styles.ticketBadge}>
+                  <Text style={styles.ticketBadgeText}>Ticket #{report.id}</Text>
                 </View>
-                <View style={styles.cardInfo}>
-                  <Text style={[styles.complaintIdLabel, { color: textSecondary }]}>Complaint ID</Text>
-                  <Text style={[styles.idText, { color: textPrimary }]}>{fakeId}</Text>
-                  <Text style={[styles.dateText, { color: textSecondary }]}>Submitted: {dateStr}</Text>
-                  
-                  {report.status !== 'Completed' && report.status !== 'Solved' && (
-                    <Text style={[styles.dateText, { color: textSecondary, marginTop: 4, fontWeight: '500' }]}>
-                      Expected Res: {new Date(dateObj.getTime() + 3 * 24 * 60 * 60 * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}
-                    </Text>
-                  )}
+                <View style={[styles.statusBadge, { backgroundColor: badge.bg }]}>
+                  <Text style={[styles.statusText, { color: badge.text }]}>● {report.status}</Text>
                 </View>
-                <View style={[styles.statusBadge, { backgroundColor: badgeBg }]}>
-                  <Text style={[styles.statusText, { color: badgeColor }]}>{report.status}</Text>
+              </View>
+
+              <Text style={styles.categoryTitle}>{report.category || 'Civic Problem'}</Text>
+
+              <View style={styles.metaRow}>
+                <Ionicons name="location-sharp" size={14} color="#64748B" />
+                <Text style={styles.metaText} numberOfLines={1}>
+                  {report.district ? `${report.district} • ` : ''}
+                  {report.address ? report.address.split('\n')[0] : 'GPS Location'}
+                </Text>
+              </View>
+
+              <View style={styles.cardDivider} />
+
+              <View style={styles.cardFooter}>
+                <Text style={styles.dateText}>Filed {dateStr}</Text>
+                <View style={styles.trackCta}>
+                  <Text style={styles.trackCtaText}>
+                    {report.assigned_staff_id ? 'Agent Dispatched • View Live' : 'Track Status'}
+                  </Text>
+                  <Ionicons name="arrow-forward-circle" size={18} color="#059669" />
                 </View>
               </View>
             </TouchableOpacity>
-          )
+          );
         })}
 
         {filteredReports.length === 0 && (
           <View style={styles.emptyContainer}>
-            <Ionicons name="folder-open-outline" size={60} color="#D1D5DB" />
-            <Text style={styles.emptyText}>No {activeTab.toLowerCase()} complaints found.</Text>
+            <View style={styles.emptyIconWrap}>
+              <Ionicons name="compass-outline" size={44} color="#94A3B8" />
+            </View>
+            <Text style={styles.emptyTitle}>No {activeTab.toLowerCase()} complaints</Text>
+            <Text style={styles.emptyText}>
+              {activeTab === 'Active'
+                ? 'All your reported issues have been resolved!'
+                : 'Completed tickets will appear here once resolved.'}
+            </Text>
           </View>
         )}
+
+        <View style={{ height: 110 }} />
       </ScrollView>
     </SafeAreaView>
   );
@@ -133,119 +182,187 @@ const TrackScreen = ({ navigation }) => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F9FAFB',
+    backgroundColor: '#F8FAFC',
+    paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight : 0,
   },
   header: {
-    paddingVertical: 16,
-    alignItems: 'center',
-    backgroundColor: '#fff',
+    paddingTop: 16,
+    paddingBottom: 14,
+    paddingHorizontal: 20,
+    backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
-    borderBottomColor: '#F3F4F6',
+    borderBottomColor: '#E2E8F0',
+    alignItems: 'center',
   },
   headerTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#111827',
+    fontSize: 19,
+    fontWeight: '800',
+    color: '#0F172A',
   },
-  tabContainer: {
+  liveSubRow: {
     flexDirection: 'row',
-    backgroundColor: '#fff',
-    paddingHorizontal: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F3F4F6',
-  },
-  tab: {
-    flex: 1,
-    paddingVertical: 16,
     alignItems: 'center',
-    borderBottomWidth: 2,
-    borderBottomColor: 'transparent',
+    marginTop: 4,
   },
-  activeTab: {
-    borderBottomColor: '#1B8C4A',
+  liveDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: '#10B981',
+    marginRight: 6,
   },
-  tabText: {
-    fontSize: 15,
-    fontWeight: '500',
-    color: '#6B7280',
+  liveSubText: {
+    fontSize: 12,
+    color: '#059669',
+    fontWeight: '700',
   },
-  activeTabText: {
-    color: '#1B8C4A',
-    fontWeight: 'bold',
+  segmentedWrapper: {
+    paddingHorizontal: 18,
+    paddingVertical: 14,
   },
-  content: {
-    padding: 20,
-  },
-  card: {
+  segmentedTrack: {
+    flexDirection: 'row',
+    backgroundColor: '#E2E8F0',
     borderRadius: 16,
-    padding: 16,
-    marginBottom: 16,
-    borderWidth: 1,
+    padding: 4,
   },
-  cardGreen: {
-    backgroundColor: '#1B8C4A',
-    borderColor: '#1B8C4A',
-    shadowColor: '#1B8C4A',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
-    shadowRadius: 8,
-    elevation: 4,
+  segmentBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 12,
+    alignItems: 'center',
   },
-  cardWhite: {
-    backgroundColor: '#fff',
-    borderColor: '#E5E7EB',
-    shadowColor: '#000',
+  segmentBtnActive: {
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#0F172A',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
+    shadowOpacity: 0.08,
     shadowRadius: 4,
     elevation: 2,
   },
-  cardHeader: {
+  segmentText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#64748B',
+  },
+  segmentTextActive: {
+    color: '#059669',
+  },
+  content: {
+    paddingHorizontal: 18,
+  },
+  card: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 16,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderLeftWidth: 5,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  cardTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  ticketBadge: {
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  ticketBadgeText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: '#475569',
+  },
+  statusBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  statusText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  categoryTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: '#0F172A',
+    marginBottom: 6,
+  },
+  metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 5,
   },
-  iconBox: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  cardInfo: {
-    marginLeft: 16,
+  metaText: {
+    fontSize: 12.5,
+    color: '#64748B',
+    fontWeight: '500',
     flex: 1,
   },
-  complaintIdLabel: {
-    fontSize: 12,
-    marginBottom: 2,
+  cardDivider: {
+    height: 1,
+    backgroundColor: '#F1F5F9',
+    marginVertical: 12,
   },
-  idText: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    marginBottom: 2,
+  cardFooter: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
   },
   dateText: {
     fontSize: 12,
+    color: '#94A3B8',
+    fontWeight: '600',
   },
-  statusBadge: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 20,
+  trackCta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
   },
-  statusText: {
-    fontWeight: 'bold',
-    fontSize: 12,
+  trackCtaText: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#059669',
   },
   emptyContainer: {
-    marginTop: 60,
+    marginTop: 40,
     alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 32,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  emptyIconWrap: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: '#F1F5F9',
     justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  emptyTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#1E293B',
   },
   emptyText: {
-    marginTop: 16,
-    color: '#9CA3AF',
-    fontSize: 16,
-  }
+    marginTop: 6,
+    color: '#64748B',
+    fontSize: 13,
+    textAlign: 'center',
+    lineHeight: 19,
+  },
 });
 
 export default TrackScreen;

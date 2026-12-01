@@ -1,5 +1,19 @@
 import React, { useState, useContext, useRef, useEffect } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, SafeAreaView, Alert, KeyboardAvoidingView, Platform, ScrollView, Animated } from 'react-native';
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  StyleSheet,
+  SafeAreaView,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  Animated,
+  ImageBackground,
+  StatusBar,
+} from 'react-native';
 import { AuthContext } from '../context/AuthContext';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -7,22 +21,21 @@ const SECURITY_QUESTIONS = [
   "What is the name of your first pet?",
   "In what city were you born?",
   "What is your mother's maiden name?",
-  "What was your childhood nickname?"
+  "What was your childhood nickname?",
 ];
 
-// LoginScreen: to handle client requests for LoginScreen and it processes the request to interact with database/AI and returns a response
 const LoginScreen = ({ navigation }) => {
   const { login, register, getSecurityQuestion, verifySecurityAnswer, resetPassword } = useContext(AuthContext);
-  
+
   const [isLogin, setIsLogin] = useState(false);
   const [isForgotPassword, setIsForgotPassword] = useState(false);
   const [resetStep, setResetStep] = useState(1);
   const [chancesLeft, setChancesLeft] = useState(3);
-  
+
   // States
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false); 
+  const [showPassword, setShowPassword] = useState(false);
 
   // Security Question States (Signup)
   const [securityQuestion, setSecurityQuestion] = useState(SECURITY_QUESTIONS[0]);
@@ -31,37 +44,35 @@ const LoginScreen = ({ navigation }) => {
 
   // Security Question States (Reset)
   const [fetchedQuestion, setFetchedQuestion] = useState('');
-  
+
   // Animation Values
   const shakeAnimation = useRef(new Animated.Value(0)).current;
   const fadeAnimation = useRef(new Animated.Value(0)).current;
   const slideAnimation = useRef(new Animated.Value(20)).current;
 
-  // triggerShake: to handle client requests for triggerShake and it processes the request to interact with database/AI and returns a response
   const triggerShake = () => {
     Animated.sequence([
       Animated.timing(shakeAnimation, { toValue: 10, duration: 100, useNativeDriver: true }),
       Animated.timing(shakeAnimation, { toValue: -10, duration: 100, useNativeDriver: true }),
       Animated.timing(shakeAnimation, { toValue: 10, duration: 100, useNativeDriver: true }),
-      Animated.timing(shakeAnimation, { toValue: 0, duration: 100, useNativeDriver: true })
+      Animated.timing(shakeAnimation, { toValue: 0, duration: 100, useNativeDriver: true }),
     ]).start();
   };
 
-  // triggerEntranceAnimation: to handle client requests for triggerEntranceAnimation and it processes the request to interact with database/AI and returns a response
   const triggerEntranceAnimation = () => {
     fadeAnimation.setValue(0);
-    slideAnimation.setValue(20);
+    slideAnimation.setValue(18);
     Animated.parallel([
       Animated.timing(fadeAnimation, {
         toValue: 1,
-        duration: 500,
+        duration: 420,
         useNativeDriver: true,
       }),
       Animated.timing(slideAnimation, {
         toValue: 0,
-        duration: 500,
+        duration: 420,
         useNativeDriver: true,
-      })
+      }),
     ]).start();
   };
 
@@ -69,7 +80,6 @@ const LoginScreen = ({ navigation }) => {
     triggerEntranceAnimation();
   }, [isLogin, isForgotPassword, resetStep]);
 
-  // handleLogin: to handle client requests for handleLogin and it processes the request to interact with database/AI and returns a response
   const handleLogin = async () => {
     if (!identifier || !password) {
       Alert.alert('Error', 'Please enter both Phone number and password');
@@ -79,14 +89,13 @@ const LoginScreen = ({ navigation }) => {
     if (!result.success) {
       if (result.message === 'user is not registered') {
         Alert.alert('Not Registered', 'Need to create an account.');
-        setIsLogin(false); // Switch to sign up mode
+        setIsLogin(false);
       } else {
         Alert.alert('Error', result.message || 'Invalid credentials');
       }
     }
   };
 
-  // handleCreateAccount: to handle client requests for handleCreateAccount and it processes the request to interact with database/AI and returns a response
   const handleCreateAccount = async () => {
     if (!identifier || identifier.length !== 10 || !/^\d+$/.test(identifier)) {
       Alert.alert('Error', 'Please enter a valid 10-digit Phone number');
@@ -112,11 +121,15 @@ const LoginScreen = ({ navigation }) => {
       setPassword('');
       setSecurityAnswer('');
     } else {
-      Alert.alert('Error', res.message === 'Account with this email/phone already exists' ? 'Phone number is already existed' : res.message);
+      Alert.alert(
+        'Error',
+        res.message === 'Account with this email/phone already exists'
+          ? 'Phone number is already registered'
+          : res.message
+      );
     }
   };
 
-  // handleGetQuestion: to handle client requests for handleGetQuestion and it processes the request to interact with database/AI and returns a response
   const handleGetQuestion = async () => {
     if (!identifier || identifier.length !== 10 || !/^\d+$/.test(identifier)) {
       Alert.alert('Error', 'Please enter a valid 10-digit Phone number');
@@ -125,14 +138,13 @@ const LoginScreen = ({ navigation }) => {
     const res = await getSecurityQuestion(identifier);
     if (res.success) {
       setFetchedQuestion(res.question);
-      setChancesLeft(3); // Reset chances
+      setChancesLeft(3);
       setResetStep(2);
     } else {
       Alert.alert('Error', res.message);
     }
   };
 
-  // handleVerifyAnswer: to handle client requests for handleVerifyAnswer and it processes the request to interact with database/AI and returns a response
   const handleVerifyAnswer = async () => {
     if (!securityAnswer.trim()) {
       Alert.alert('Error', 'Please enter your answer');
@@ -145,7 +157,7 @@ const LoginScreen = ({ navigation }) => {
       triggerShake();
       const newChances = chancesLeft - 1;
       setChancesLeft(newChances);
-      
+
       if (newChances <= 0) {
         Alert.alert('Blocked', 'You have exhausted all attempts. Please try again later.');
         setIsForgotPassword(false);
@@ -157,7 +169,6 @@ const LoginScreen = ({ navigation }) => {
     }
   };
 
-  // handleResetPassword: to handle client requests for handleResetPassword and it processes the request to interact with database/AI and returns a response
   const handleResetPassword = async () => {
     if (!password) {
       Alert.alert('Error', 'Please enter a new password');
@@ -181,49 +192,47 @@ const LoginScreen = ({ navigation }) => {
     }
   };
 
-  // switchMode: to handle client requests for switchMode and it processes the request to interact with database/AI and returns a response
-  const switchMode = () => {
+  const switchMode = (loginMode) => {
     setIsForgotPassword(false);
-    setIsLogin(!isLogin);
+    setIsLogin(loginMode);
     setPassword('');
     setSecurityAnswer('');
   };
 
-  // renderForgotPassword: to handle client requests for renderForgotPassword and it processes the request to interact with database/AI and returns a response
   const renderForgotPassword = () => {
     return (
       <View style={styles.form}>
         {resetStep === 1 && (
           <Animated.View style={{ opacity: fadeAnimation, transform: [{ translateY: slideAnimation }] }}>
             <View style={styles.inputWrapper}>
-              <Ionicons name="call-outline" size={20} color="#888" style={styles.inputIcon} />
-              <TextInput 
-                style={styles.input} 
-                placeholder="Enter 10-digit Phone number" 
-                placeholderTextColor="#999"
+              <Ionicons name="call-outline" size={20} color="#64748B" style={styles.inputIcon} />
+              <TextInput
+                style={styles.input}
+                placeholder="Enter 10-digit Phone number"
+                placeholderTextColor="#94A3B8"
                 value={identifier}
                 onChangeText={setIdentifier}
                 keyboardType="numeric"
                 maxLength={10}
               />
             </View>
-            <TouchableOpacity style={styles.button} onPress={handleGetQuestion}>
+            <TouchableOpacity style={styles.button} onPress={handleGetQuestion} activeOpacity={0.85}>
               <Text style={styles.buttonText}>Get Security Question</Text>
             </TouchableOpacity>
           </Animated.View>
         )}
-        
+
         {resetStep === 2 && (
           <Animated.View style={{ opacity: fadeAnimation, transform: [{ translateY: slideAnimation }] }}>
             <Text style={styles.questionText}>Security Question:</Text>
             <Text style={styles.questionBold}>{fetchedQuestion}</Text>
-            
+
             <Animated.View style={[styles.inputWrapper, { transform: [{ translateX: shakeAnimation }] }]}>
-              <Ionicons name="shield-checkmark-outline" size={20} color="#888" style={styles.inputIcon} />
-              <TextInput 
-                style={styles.input} 
+              <Ionicons name="shield-checkmark-outline" size={20} color="#64748B" style={styles.inputIcon} />
+              <TextInput
+                style={styles.input}
                 placeholder="Your Answer"
-                placeholderTextColor="#999"
+                placeholderTextColor="#94A3B8"
                 value={securityAnswer}
                 onChangeText={setSecurityAnswer}
                 autoCapitalize="none"
@@ -231,7 +240,7 @@ const LoginScreen = ({ navigation }) => {
             </Animated.View>
             <Text style={styles.chancesText}>Chances left: {chancesLeft}</Text>
 
-            <TouchableOpacity style={styles.button} onPress={handleVerifyAnswer}>
+            <TouchableOpacity style={styles.button} onPress={handleVerifyAnswer} activeOpacity={0.85}>
               <Text style={styles.buttonText}>Verify Answer</Text>
             </TouchableOpacity>
           </Animated.View>
@@ -241,157 +250,196 @@ const LoginScreen = ({ navigation }) => {
           <Animated.View style={{ opacity: fadeAnimation, transform: [{ translateY: slideAnimation }] }}>
             <Text style={styles.successText}>Answer verified! Create a new password.</Text>
             <View style={styles.inputWrapper}>
-              <Ionicons name="lock-closed-outline" size={20} color="#888" style={styles.inputIcon} />
-              <TextInput 
-                style={styles.input} 
+              <Ionicons name="lock-closed-outline" size={20} color="#64748B" style={styles.inputIcon} />
+              <TextInput
+                style={styles.input}
                 placeholder="New Password"
-                placeholderTextColor="#999"
+                placeholderTextColor="#94A3B8"
                 value={password}
                 onChangeText={setPassword}
                 secureTextEntry={!showPassword}
               />
               <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.eyeIcon}>
-                <Ionicons name={showPassword ? "eye-outline" : "eye-off-outline"} size={20} color="#888" />
+                <Ionicons name={showPassword ? 'eye-outline' : 'eye-off-outline'} size={20} color="#64748B" />
               </TouchableOpacity>
             </View>
 
-            <TouchableOpacity style={styles.button} onPress={handleResetPassword}>
+            <TouchableOpacity style={styles.button} onPress={handleResetPassword} activeOpacity={0.85}>
               <Text style={styles.buttonText}>Update Password</Text>
             </TouchableOpacity>
           </Animated.View>
         )}
-        
-        <Animated.View style={{ opacity: fadeAnimation, transform: [{ translateY: slideAnimation }] }}>
-          <TouchableOpacity style={styles.cancelButton} onPress={() => { setIsForgotPassword(false); setResetStep(1); }}>
-            <Text style={styles.cancelButtonText}>Cancel</Text>
-          </TouchableOpacity>
-        </Animated.View>
+
+        <TouchableOpacity
+          style={styles.cancelButton}
+          onPress={() => {
+            setIsForgotPassword(false);
+            setResetStep(1);
+          }}
+        >
+          <Text style={styles.cancelButtonText}>Cancel & Back to Login</Text>
+        </TouchableOpacity>
       </View>
     );
   };
 
   return (
     <SafeAreaView style={styles.container}>
-      <KeyboardAvoidingView 
-        style={{ flex: 1 }} 
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      >
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-          
-          <Animated.View style={[styles.header, { opacity: fadeAnimation, transform: [{ translateY: slideAnimation }] }]}>
-            <View style={styles.iconContainer}>
-              <Ionicons name="location" size={50} color="#1B8C4A" />
-              <View style={styles.iconBadge}>
-                <Ionicons name="person" size={14} color="#fff" />
+          {/* Modern Hero Banner Top */}
+          <ImageBackground
+            source={require('../../assets/civic_hero_banner.jpg')}
+            style={styles.heroTop}
+            resizeMode="cover"
+          >
+            <View style={styles.heroOverlay}>
+              <View style={styles.brandBadge}>
+                <Ionicons name="location" size={26} color="#FFFFFF" />
               </View>
+              <Text style={styles.brandTitle}>AP Civic Reporter</Text>
+              <Text style={styles.brandSubtitle}>AI-Powered Citizen Action Portal</Text>
             </View>
-            <Text style={styles.welcomeText}>
-              {isForgotPassword ? (resetStep === 3 ? 'New Password' : 'Reset Password') : isLogin ? 'Welcome Back!' : 'Create Account'}
-            </Text>
-            <Text style={styles.subText}>
-              {isForgotPassword 
-                ? (resetStep === 1 ? 'Enter your phone number' : resetStep === 2 ? 'Answer your security question' : 'Set your new password') 
-                : isLogin ? 'Login to continue' : 'Enter 10-digit Phone number to sign up'}
-            </Text>
-          </Animated.View>
+          </ImageBackground>
 
-          {isForgotPassword ? renderForgotPassword() : (
-            <Animated.View style={[styles.form, { opacity: fadeAnimation, transform: [{ translateY: slideAnimation }] }]}>
-              <View style={styles.inputWrapper}>
-                <Ionicons name="call-outline" size={20} color="#888" style={styles.inputIcon} />
-                <TextInput 
-                  style={styles.input} 
-                  placeholder={isLogin ? "Phone number" : "10-digit Phone number"}
-                  placeholderTextColor="#999"
-                  value={identifier}
-                  onChangeText={setIdentifier}
-                  keyboardType={isLogin ? "default" : "numeric"}
-                  maxLength={isLogin ? undefined : 10}
-                  autoCapitalize="none"
-                />
-              </View>
-
-              {!isLogin && (
-                <>
-                  <Text style={styles.label}>Security Question (for Password Reset)</Text>
-                  <TouchableOpacity style={styles.dropdownBtn} onPress={() => setShowDropdown(!showDropdown)}>
-                    <Text style={styles.dropdownTxt}>{securityQuestion}</Text>
-                    <Ionicons name={showDropdown ? "chevron-up" : "chevron-down"} size={20} color="#888" />
-                  </TouchableOpacity>
-                  
-                  {showDropdown && (
-                    <View style={styles.dropdownList}>
-                      {SECURITY_QUESTIONS.map((q, idx) => (
-                        <TouchableOpacity 
-                          key={idx} 
-                          style={styles.dropdownItem} 
-                          onPress={() => { setSecurityQuestion(q); setShowDropdown(false); }}
-                        >
-                          <Text style={styles.dropdownItemTxt}>{q}</Text>
-                        </TouchableOpacity>
-                      ))}
-                    </View>
-                  )}
-
-                  <View style={styles.inputWrapper}>
-                    <Ionicons name="shield-checkmark-outline" size={20} color="#888" style={styles.inputIcon} />
-                    <TextInput 
-                      style={styles.input} 
-                      placeholder="Your Answer"
-                      placeholderTextColor="#999"
-                      value={securityAnswer}
-                      onChangeText={setSecurityAnswer}
-                      autoCapitalize="none"
-                    />
-                  </View>
-                </>
-              )}
-
-              <View style={styles.inputWrapper}>
-                <Ionicons name="lock-closed-outline" size={20} color="#888" style={styles.inputIcon} />
-                <TextInput 
-                  style={styles.input} 
-                  placeholder="Password"
-                  placeholderTextColor="#999"
-                  value={password}
-                  onChangeText={setPassword}
-                  secureTextEntry={!showPassword}
-                />
-                <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.eyeIcon}>
-                  <Ionicons name={showPassword ? "eye-outline" : "eye-off-outline"} size={20} color="#888" />
+          {/* Elevated Rounded Auth Card */}
+          <View style={styles.authCard}>
+            {!isForgotPassword && (
+              <View style={styles.segmentedTrack}>
+                <TouchableOpacity
+                  style={[styles.segmentBtn, !isLogin && styles.segmentBtnActive]}
+                  onPress={() => switchMode(false)}
+                >
+                  <Text style={[styles.segmentText, !isLogin && styles.segmentTextActive]}>Sign Up</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.segmentBtn, isLogin && styles.segmentBtnActive]}
+                  onPress={() => switchMode(true)}
+                >
+                  <Text style={[styles.segmentText, isLogin && styles.segmentTextActive]}>Log In</Text>
                 </TouchableOpacity>
               </View>
-              
-              {isLogin && (
-                <TouchableOpacity onPress={() => { setIsForgotPassword(true); setResetStep(1); setSecurityAnswer(''); setPassword(''); }}>
-                  <Text style={styles.forgotPassword}>Forgot Password?</Text>
-                </TouchableOpacity>
-              )}
+            )}
 
-              <TouchableOpacity 
-                style={styles.button} 
-                onPress={isLogin ? handleLogin : handleCreateAccount}
-              >
-                <Text style={styles.buttonText}>
-                  {isLogin ? 'Login' : 'Create Account'}
-                </Text>
-              </TouchableOpacity>
-            </Animated.View>
-          )}
-          
-          <View style={styles.spacer} />
-
-          {!isForgotPassword && (
-            <Animated.View style={[styles.switchAuth, { opacity: fadeAnimation, transform: [{ translateY: slideAnimation }] }]}>
-              <Text style={styles.switchAuthText} numberOfLines={1} adjustsFontSizeToFit>
-                {isLogin ? "Don't have an account? " : "Already have an account? "}
+            <Animated.View style={{ opacity: fadeAnimation, transform: [{ translateY: slideAnimation }] }}>
+              <Text style={styles.welcomeText}>
+                {isForgotPassword
+                  ? resetStep === 3
+                    ? 'Set New Password'
+                    : 'Recover Account'
+                  : isLogin
+                  ? 'Welcome Back!'
+                  : 'Create Citizen Account'}
               </Text>
-              <TouchableOpacity onPress={switchMode}>
-                <Text style={styles.switchAuthLink}>{isLogin ? 'Sign Up' : 'Login'}</Text>
-              </TouchableOpacity>
+              <Text style={styles.subText}>
+                {isForgotPassword
+                  ? resetStep === 1
+                    ? 'Enter your registered 10-digit phone number'
+                    : resetStep === 2
+                    ? 'Answer your security question'
+                    : 'Choose a secure password'
+                  : isLogin
+                  ? 'Sign in to report & track civic issues live'
+                  : 'Join your community to improve AP neighborhoods'}
+              </Text>
             </Animated.View>
-          )}
-          
+
+            {isForgotPassword ? (
+              renderForgotPassword()
+            ) : (
+              <Animated.View style={[styles.form, { opacity: fadeAnimation, transform: [{ translateY: slideAnimation }] }]}>
+                <View style={styles.inputWrapper}>
+                  <Ionicons name="call-outline" size={20} color="#64748B" style={styles.inputIcon} />
+                  <TextInput
+                    style={styles.input}
+                    placeholder={isLogin ? 'Phone number' : '10-digit Phone number'}
+                    placeholderTextColor="#94A3B8"
+                    value={identifier}
+                    onChangeText={setIdentifier}
+                    keyboardType={isLogin ? 'default' : 'numeric'}
+                    maxLength={isLogin ? undefined : 10}
+                    autoCapitalize="none"
+                  />
+                </View>
+
+                {!isLogin && (
+                  <>
+                    <Text style={styles.label}>Security Question (for Password Reset)</Text>
+                    <TouchableOpacity style={styles.dropdownBtn} onPress={() => setShowDropdown(!showDropdown)}>
+                      <Text style={styles.dropdownTxt} numberOfLines={1}>{securityQuestion}</Text>
+                      <Ionicons name={showDropdown ? 'chevron-up' : 'chevron-down'} size={20} color="#64748B" />
+                    </TouchableOpacity>
+
+                    {showDropdown && (
+                      <View style={styles.dropdownList}>
+                        {SECURITY_QUESTIONS.map((q, idx) => (
+                          <TouchableOpacity
+                            key={idx}
+                            style={styles.dropdownItem}
+                            onPress={() => {
+                              setSecurityQuestion(q);
+                              setShowDropdown(false);
+                            }}
+                          >
+                            <Text style={styles.dropdownItemTxt}>{q}</Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                    )}
+
+                    <View style={styles.inputWrapper}>
+                      <Ionicons name="shield-checkmark-outline" size={20} color="#64748B" style={styles.inputIcon} />
+                      <TextInput
+                        style={styles.input}
+                        placeholder="Your Answer"
+                        placeholderTextColor="#94A3B8"
+                        value={securityAnswer}
+                        onChangeText={setSecurityAnswer}
+                        autoCapitalize="none"
+                      />
+                    </View>
+                  </>
+                )}
+
+                <View style={styles.inputWrapper}>
+                  <Ionicons name="lock-closed-outline" size={20} color="#64748B" style={styles.inputIcon} />
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Password"
+                    placeholderTextColor="#94A3B8"
+                    value={password}
+                    onChangeText={setPassword}
+                    secureTextEntry={!showPassword}
+                  />
+                  <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.eyeIcon}>
+                    <Ionicons name={showPassword ? 'eye-outline' : 'eye-off-outline'} size={20} color="#64748B" />
+                  </TouchableOpacity>
+                </View>
+
+                {isLogin && (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setIsForgotPassword(true);
+                      setResetStep(1);
+                      setSecurityAnswer('');
+                      setPassword('');
+                    }}
+                  >
+                    <Text style={styles.forgotPassword}>Forgot Password?</Text>
+                  </TouchableOpacity>
+                )}
+
+                <TouchableOpacity
+                  style={styles.button}
+                  onPress={isLogin ? handleLogin : handleCreateAccount}
+                  activeOpacity={0.85}
+                >
+                  <Text style={styles.buttonText}>{isLogin ? 'Sign In' : 'Create Account'}</Text>
+                  <Ionicons name="arrow-forward" size={18} color="#FFFFFF" style={{ marginLeft: 8 }} />
+                </TouchableOpacity>
+              </Animated.View>
+            )}
+          </View>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -401,49 +449,101 @@ const LoginScreen = ({ navigation }) => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: '#F8FAFC',
+    paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight : 0,
   },
   scrollContent: {
     flexGrow: 1,
-    padding: 24,
+    paddingBottom: 30,
   },
-  header: {
-    alignItems: 'center',
-    marginTop: 60,
-    marginBottom: 40,
+  heroTop: {
+    height: 210,
+    width: '100%',
+    backgroundColor: '#064E3B',
   },
-  iconContainer: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: '#F0F8F3',
+  heroOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(6, 78, 59, 0.45)',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+    paddingBottom: 24,
+  },
+  brandBadge: {
+    width: 50,
+    height: 50,
+    borderRadius: 16,
+    backgroundColor: 'rgba(16, 185, 129, 0.35)',
+    borderWidth: 1.5,
+    borderColor: '#34D399',
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 24,
-    position: 'relative',
+    marginBottom: 12,
   },
-  iconBadge: {
-    position: 'absolute',
-    bottom: 20,
-    right: 25,
-    backgroundColor: '#0B4C82',
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    justifyContent: 'center',
+  brandTitle: {
+    fontSize: 25,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    letterSpacing: -0.4,
+  },
+  brandSubtitle: {
+    fontSize: 13,
+    color: '#D1FAE5',
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  authCard: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    marginTop: -28,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingHorizontal: 24,
+    paddingTop: 24,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    elevation: 6,
+  },
+  segmentedTrack: {
+    flexDirection: 'row',
+    backgroundColor: '#F1F5F9',
+    borderRadius: 14,
+    padding: 4,
+    marginBottom: 22,
+  },
+  segmentBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 11,
     alignItems: 'center',
-    borderWidth: 2,
-    borderColor: '#F0F8F3',
+  },
+  segmentBtnActive: {
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  segmentText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#64748B',
+  },
+  segmentTextActive: {
+    color: '#059669',
   },
   welcomeText: {
-    fontSize: 26,
-    fontWeight: 'bold',
-    color: '#333',
-    marginBottom: 8,
+    fontSize: 22,
+    fontWeight: '800',
+    color: '#0F172A',
+    marginBottom: 4,
   },
   subText: {
-    fontSize: 16,
-    color: '#666',
+    fontSize: 13.5,
+    color: '#64748B',
+    marginBottom: 22,
   },
   form: {
     width: '100%',
@@ -452,153 +552,140 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#E5E7EB',
-    borderRadius: 12,
-    marginBottom: 16,
-    backgroundColor: '#FAFAFA',
-    height: 56,
+    borderColor: '#CBD5E1',
+    borderRadius: 14,
+    marginBottom: 14,
+    backgroundColor: '#F8FAFC',
+    height: 54,
   },
   inputIcon: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
   },
   input: {
     flex: 1,
     height: '100%',
-    fontSize: 16,
-    color: '#333',
+    fontSize: 15.5,
+    color: '#0F172A',
+    fontWeight: '600',
   },
   eyeIcon: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     height: '100%',
     justifyContent: 'center',
   },
   forgotPassword: {
-    color: '#1B8C4A',
+    color: '#059669',
     textAlign: 'right',
-    fontWeight: '600',
-    marginBottom: 24,
-    fontSize: 14,
+    fontWeight: '700',
+    marginBottom: 20,
+    fontSize: 13.5,
   },
   button: {
-    backgroundColor: '#1B8C4A',
-    height: 56,
-    borderRadius: 12,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 24,
-    shadowColor: '#1B8C4A',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
-    shadowRadius: 8,
-    elevation: 4,
-  },
-  buttonText: {
-    color: '#fff',
-    fontSize: 18,
-    fontWeight: 'bold',
-  },
-  cancelButton: {
-    height: 56,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#ddd'
-  },
-  cancelButtonText: {
-    color: '#666',
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  spacer: {
-    flex: 1,
-  },
-  switchAuth: {
+    backgroundColor: '#059669',
+    height: 54,
+    borderRadius: 14,
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    paddingVertical: 20,
-    flexWrap: 'wrap',
+    marginTop: 6,
+    marginBottom: 18,
+    shadowColor: '#059669',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.28,
+    shadowRadius: 10,
+    elevation: 5,
   },
-  switchAuthText: {
-    color: '#6B7280',
-    fontSize: 15,
+  buttonText: {
+    color: '#FFFFFF',
+    fontSize: 16.5,
+    fontWeight: '800',
   },
-  switchAuthLink: {
-    color: '#1B8C4A',
-    fontWeight: 'bold',
-    fontSize: 15,
+  cancelButton: {
+    height: 50,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+  },
+  cancelButtonText: {
+    color: '#475569',
+    fontSize: 14.5,
+    fontWeight: '700',
   },
   label: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#555',
-    marginBottom: 8,
-    marginLeft: 4
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#475569',
+    marginBottom: 6,
+    marginLeft: 2,
   },
   dropdownBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     borderWidth: 1,
-    borderColor: '#E5E7EB',
-    borderRadius: 12,
-    marginBottom: 16,
-    backgroundColor: '#FAFAFA',
-    height: 56,
-    paddingHorizontal: 16,
+    borderColor: '#CBD5E1',
+    borderRadius: 14,
+    marginBottom: 14,
+    backgroundColor: '#F8FAFC',
+    height: 54,
+    paddingHorizontal: 14,
   },
   dropdownTxt: {
     fontSize: 14,
-    color: '#333',
-    flex: 1
+    color: '#0F172A',
+    fontWeight: '600',
+    flex: 1,
   },
   dropdownList: {
     borderWidth: 1,
-    borderColor: '#E5E7EB',
-    borderRadius: 12,
-    marginBottom: 16,
-    backgroundColor: '#fff',
+    borderColor: '#CBD5E1',
+    borderRadius: 14,
+    marginBottom: 14,
+    backgroundColor: '#FFFFFF',
     overflow: 'hidden',
-    marginTop: -8
+    marginTop: -6,
   },
   dropdownItem: {
-    padding: 16,
+    padding: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#f0f0f0'
+    borderBottomColor: '#F1F5F9',
   },
   dropdownItemTxt: {
-    fontSize: 14,
-    color: '#333'
+    fontSize: 13.5,
+    color: '#334155',
+    fontWeight: '500',
   },
   questionText: {
-    fontSize: 14,
-    color: '#666',
+    fontSize: 13,
+    color: '#64748B',
     marginBottom: 4,
-    textAlign: 'center'
+    textAlign: 'center',
   },
   questionBold: {
     fontSize: 16,
-    fontWeight: 'bold',
-    color: '#333',
+    fontWeight: '800',
+    color: '#0F172A',
     marginBottom: 16,
-    textAlign: 'center'
+    textAlign: 'center',
   },
   successText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#1B8C4A',
-    marginBottom: 24,
-    textAlign: 'center'
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#059669',
+    marginBottom: 18,
+    textAlign: 'center',
   },
   chancesText: {
-    fontSize: 13,
-    color: '#ef4444',
+    fontSize: 12.5,
+    color: '#EF4444',
+    fontWeight: '700',
     textAlign: 'right',
-    marginTop: -8,
-    marginBottom: 16,
-    marginRight: 4
-  }
+    marginTop: -6,
+    marginBottom: 14,
+    marginRight: 4,
+  },
 });
 
 export default LoginScreen;

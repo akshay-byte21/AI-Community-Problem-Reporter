@@ -85,7 +85,7 @@ const AppNavigator = () => {
       ) : (
         <>
           <Stack.Screen name="Dashboard" component={DashboardScreen} />
-          <Stack.Screen name="Resolution" component={ResolutionScreen} options={{ headerShown: true, title: 'Task Details', cardStyleInterpolator: CardStyleInterpolators.forModalPresentationIOS }} />
+          <Stack.Screen name="Resolution" component={ResolutionScreen} options={{ headerShown: false, cardStyleInterpolator: CardStyleInterpolators.forModalPresentationIOS }} />
         </>
       )}
     </Stack.Navigator>

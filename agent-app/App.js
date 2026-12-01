@@ -94,15 +94,20 @@ const AppNavigator = () => {
 
 import OfflineOverlay from './src/components/OfflineOverlay';
 import { StatusBar } from 'expo-status-bar';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 export default function App() {
   return (
-    <AuthProvider>
-      <StatusBar style="light" backgroundColor="transparent" translucent={true} />
-      <NavigationContainer>
-        <AppNavigator />
-      </NavigationContainer>
-      <OfflineOverlay />
-    </AuthProvider>
+    <SafeAreaProvider>
+      <SafeAreaView style={{ flex: 1, backgroundColor: '#FFFFFF' }} edges={['top', 'left', 'right']}>
+        <StatusBar style="dark" backgroundColor="#FFFFFF" translucent={false} />
+        <AuthProvider>
+          <NavigationContainer>
+            <AppNavigator />
+          </NavigationContainer>
+          <OfflineOverlay />
+        </AuthProvider>
+      </SafeAreaView>
+    </SafeAreaProvider>
   );
 }

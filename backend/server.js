@@ -109,25 +109,46 @@ async function sendOTPEmail(toEmail, otp) {
     throw new Error('Email service credentials (EMAIL_USER / EMAIL_PASS) are not configured on the server.');
   }
 
-  const transporter = nodemailer.createTransport({
-    host: process.env.SMTP_HOST || 'smtp.gmail.com',
-    port: parseInt(process.env.SMTP_PORT || '587', 10),
-    secure: process.env.SMTP_SECURE === 'true',
-    family: 4,
-    connectionTimeout: 10000,
-    auth: {
-      user: emailUser,
-      pass: emailPass
-    }
-  });
+  const smtpHost = process.env.SMTP_HOST || 'smtp.gmail.com';
+  const smtpAttempts = process.env.SMTP_PORT
+    ? [{ port: parseInt(process.env.SMTP_PORT, 10), secure: process.env.SMTP_SECURE === 'true' }]
+    : [
+        { port: 587, secure: false },
+        { port: 465, secure: true }
+      ];
 
-  await transporter.sendMail({
-    from: `"AP Civic Reporter" <${emailUser}>`,
-    to: toEmail,
-    subject: `${otp} is your AP Civic Reporter verification code`,
-    text: `Your AP Civic Problem Reporter verification OTP is: ${otp}. It expires in 10 minutes.`,
-    html: htmlContent
-  });
+  let lastErr;
+  for (const attempt of smtpAttempts) {
+    try {
+      const transporter = nodemailer.createTransport({
+        host: smtpHost,
+        port: attempt.port,
+        secure: attempt.secure,
+        family: 4,
+        connectionTimeout: 10000,
+        greetingTimeout: 10000,
+        socketTimeout: 15000,
+        auth: {
+          user: emailUser,
+          pass: emailPass
+        }
+      });
+
+      await transporter.sendMail({
+        from: `"AP Civic Reporter" <${emailUser}>`,
+        to: toEmail,
+        subject: `${otp} is your AP Civic Reporter verification code`,
+        text: `Your AP Civic Problem Reporter verification OTP is: ${otp}. It expires in 10 minutes.`,
+        html: htmlContent
+      });
+      return;
+    } catch (err) {
+      lastErr = err;
+      console.warn(`SMTP attempt on port ${attempt.port} failed:`, err.message);
+      if (err.code === 'EAUTH') throw err; // Don't retry bad credentials on second port
+    }
+  }
+  throw lastErr;
 }
 
 // Helper function to fetch URL to base64

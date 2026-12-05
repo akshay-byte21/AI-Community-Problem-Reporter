@@ -59,7 +59,7 @@ const isValidEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((email || '').
 
 // Send Email OTP using Resend API (if configured) or Nodemailer Gmail SMTP
 async function sendOTPEmail(toEmail, otp) {
-  const emailUser = (process.env.EMAIL_USER || '').trim();
+  const emailUser = (process.env.EMAIL_USER || 'aicommunityproblemreporter@gmail.com').trim();
   const emailPass = (process.env.EMAIL_PASS || '').trim();
   const resendApiKey = (process.env.RESEND_API_KEY || '').trim();
 

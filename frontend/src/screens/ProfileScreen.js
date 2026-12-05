@@ -22,6 +22,8 @@ const ProfileScreen = ({ navigation }) => {
   const { userToken, API_URL, logout } = useContext(AuthContext);
   const [name, setName] = useState('');
   const [identifier, setIdentifier] = useState('');
+  const [email, setEmail] = useState('');
+  const [emailVerified, setEmailVerified] = useState(false);
   const [points, setPoints] = useState(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -39,6 +41,8 @@ const ProfileScreen = ({ navigation }) => {
       });
       setName(res.data.name || '');
       setIdentifier(res.data.identifier || '');
+      setEmail(res.data.email || '');
+      setEmailVerified(!!res.data.email_verified);
       setPoints(res.data.points || 0);
     } catch (e) {
       console.error(e);
@@ -146,7 +150,7 @@ const ProfileScreen = ({ navigation }) => {
               </View>
 
               <View style={styles.formGroup}>
-                <Text style={styles.label}>Registered Contact ID</Text>
+                <Text style={styles.label}>Registered Phone Number</Text>
                 <View style={[styles.inputContainer, styles.inputDisabled]}>
                   <Ionicons name="call-outline" size={19} color="#94A3B8" style={styles.inputIcon} />
                   <TextInput
@@ -158,6 +162,29 @@ const ProfileScreen = ({ navigation }) => {
                 </View>
                 <Text style={styles.helpText}>Verified phone identifier cannot be changed.</Text>
               </View>
+
+              {email ? (
+                <View style={styles.formGroup}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                    <Text style={[styles.label, { marginBottom: 0 }]}>Registered Email ID</Text>
+                    {emailVerified && (
+                      <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#DCFCE7', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10 }}>
+                        <Ionicons name="checkmark-circle" size={13} color="#15803D" />
+                        <Text style={{ fontSize: 11, fontWeight: '700', color: '#15803D', marginLeft: 3 }}>Verified</Text>
+                      </View>
+                    )}
+                  </View>
+                  <View style={[styles.inputContainer, styles.inputDisabled]}>
+                    <Ionicons name="mail-outline" size={19} color="#94A3B8" style={styles.inputIcon} />
+                    <TextInput
+                      style={[styles.input, { color: '#94A3B8' }]}
+                      value={email}
+                      editable={false}
+                    />
+                    <Ionicons name="lock-closed" size={15} color="#CBD5E1" />
+                  </View>
+                </View>
+              ) : null}
 
               <TouchableOpacity
                 style={[styles.saveButton, saving && styles.saveButtonDisabled]}

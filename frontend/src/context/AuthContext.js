@@ -13,10 +13,8 @@ export const AuthProvider = ({ children }) => {
   const [userData, setUserData] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  // The backend URL - update this when your Cloudflare tunnel restarts
   const API_URL = 'https://ai-community-problem-reporter.onrender.com';
 
-  // getSecurityQuestion: to handle client requests for getSecurityQuestion and it processes the request to interact with database/AI and returns a response
   const getSecurityQuestion = async (identifier) => {
     try {
       const res = await axios.post(`${API_URL}/get-security-question`, { identifier });
@@ -27,7 +25,6 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  // verifySecurityAnswer: to handle client requests for verifySecurityAnswer and it processes the request to interact with database/AI and returns a response
   const verifySecurityAnswer = async (identifier, answer) => {
     try {
       const res = await axios.post(`${API_URL}/verify-security-answer`, { identifier, answer });
@@ -38,7 +35,6 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  // resetPassword: to handle client requests for resetPassword and it processes the request to interact with database/AI and returns a response
   const resetPassword = async (identifier, newPassword) => {
     try {
       const res = await axios.post(`${API_URL}/reset-password`, { identifier, newPassword });
@@ -49,7 +45,30 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  // login: to handle client requests for login and it processes the request to interact with database/AI and returns a response
+  const sendEmailOtp = async (email) => {
+    try {
+      const res = await axios.post(`${API_URL}/send-email-otp`, { email });
+      return { success: true, message: res.data.message };
+    } catch (e) {
+      console.error(e);
+      return { success: false, message: e.response?.data?.error || 'Failed to send verification OTP.' };
+    }
+  };
+
+  const verifyEmailOtp = async (email, otp) => {
+    try {
+      const res = await axios.post(`${API_URL}/verify-email-otp`, { email, otp });
+      return {
+        success: true,
+        message: res.data.message,
+        emailVerificationToken: res.data.emailVerificationToken,
+      };
+    } catch (e) {
+      console.error(e);
+      return { success: false, message: e.response?.data?.error || 'Invalid or expired OTP.' };
+    }
+  };
+
   const login = async (identifier, password) => {
     try {
       const res = await axios.post(`${API_URL}/login`, { identifier, password });
@@ -63,10 +82,16 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  // register: to handle client requests for register and it processes the request to interact with database/AI and returns a response
-  const register = async (identifier, password, securityQuestion, securityAnswer) => {
+  const register = async (identifier, email, emailVerificationToken, password, securityQuestion, securityAnswer) => {
     try {
-      await axios.post(`${API_URL}/register`, { identifier, password, securityQuestion, securityAnswer });
+      await axios.post(`${API_URL}/register`, {
+        identifier,
+        email,
+        emailVerificationToken,
+        password,
+        securityQuestion,
+        securityAnswer,
+      });
       return { success: true };
     } catch (e) {
       console.error(e);
@@ -74,22 +99,20 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  // logout: to handle client requests for logout and it processes the request to interact with database/AI and returns a response
   const logout = async () => {
     setUserToken(null);
+    setUserData(null);
     await AsyncStorage.removeItem('userToken');
   };
 
-  // isLoggedIn: to handle client requests for isLoggedIn and it processes the request to interact with database/AI and returns a response
   const isLoggedIn = async () => {
     try {
       setIsLoading(true);
       let token = await AsyncStorage.getItem('userToken');
       if (token) {
         try {
-          // Verify token is still valid with the backend
           const res = await axios.get(`${API_URL}/user`, {
-            headers: { Authorization: `Bearer ${token}` }
+            headers: { Authorization: `Bearer ${token}` },
           });
           setUserToken(token);
           setUserData(res.data);
@@ -119,7 +142,22 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ login, logout, register, getSecurityQuestion, verifySecurityAnswer, resetPassword, userToken, isLoading, API_URL }}>
+    <AuthContext.Provider
+      value={{
+        login,
+        logout,
+        register,
+        sendEmailOtp,
+        verifyEmailOtp,
+        getSecurityQuestion,
+        verifySecurityAnswer,
+        resetPassword,
+        userToken,
+        userData,
+        isLoading,
+        API_URL,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

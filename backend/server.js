@@ -1,10 +1,13 @@
 require('dotenv').config();
+const dns = require('dns');
+dns.setDefaultResultOrder('ipv4first');
 const express = require('express');
 const cors = require('cors');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const multer = require('multer');
 const path = require('path');
+const nodemailer = require('nodemailer');
 const db = require('./database');
 const { GoogleGenAI } = require('@google/genai');
 const cloudinary = require('cloudinary').v2;
@@ -48,11 +51,84 @@ const memoryUpload = multer({ storage: multer.memoryStorage() });
 
 const SECRET_KEY = 'super_secret_key_for_this_app_only'; // In production, use env variable
 
-// In-memory OTP store for prototyping
-const otpStore = new Map();
+// Generate a random 6-digit OTP
+const generateOTP = () => Math.floor(100000 + Math.random() * 900000).toString();
 
-// Generate a random 4-digit OTP
-const generateOTP = () => Math.floor(1000 + Math.random() * 9000).toString();
+// Validate email format
+const isValidEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((email || '').trim());
+
+// Send Email OTP using Resend API (if configured) or Nodemailer Gmail SMTP
+async function sendOTPEmail(toEmail, otp) {
+  const emailUser = (process.env.EMAIL_USER || '').trim();
+  const emailPass = (process.env.EMAIL_PASS || '').trim();
+  const resendApiKey = (process.env.RESEND_API_KEY || '').trim();
+
+  const htmlContent = `
+    <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 520px; margin: 0 auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden;">
+      <div style="background: #064E3B; padding: 24px 28px; text-align: center;">
+        <h2 style="color: #ffffff; margin: 0; font-size: 20px;">AP Civic Problem Reporter</h2>
+        <p style="color: #A7F3D0; margin: 6px 0 0 0; font-size: 13px;">Mandatory Citizen Email Verification</p>
+      </div>
+      <div style="padding: 28px;">
+        <p style="color: #1e293b; font-size: 15px; margin-top: 0;">Hello Citizen,</p>
+        <p style="color: #475569; font-size: 14px; line-height: 1.6;">
+          Use the One-Time Password (OTP) below to verify your email address and complete your registration:
+        </p>
+        <div style="background: #F0FDF4; border: 2px dashed #10B981; border-radius: 12px; padding: 18px; text-align: center; margin: 22px 0;">
+          <span style="font-size: 32px; font-weight: 800; letter-spacing: 8px; color: #064E3B;">${otp}</span>
+        </div>
+        <p style="color: #64748b; font-size: 12.5px; line-height: 1.5; margin-bottom: 0;">
+          This code expires in <strong>10 minutes</strong>. Do not share this code with anyone.
+        </p>
+      </div>
+    </div>
+  `;
+
+  if (resendApiKey) {
+    const resp = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${resendApiKey}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        from: process.env.RESEND_FROM || 'AP Civic Reporter <onboarding@resend.dev>',
+        to: [toEmail],
+        subject: `${otp} is your AP Civic Reporter verification code`,
+        html: htmlContent
+      })
+    });
+    if (!resp.ok) {
+      const errBody = await resp.text();
+      throw new Error(`Email provider error: ${errBody}`);
+    }
+    return;
+  }
+
+  if (!emailUser || !emailPass) {
+    throw new Error('Email service credentials (EMAIL_USER / EMAIL_PASS) are not configured on the server.');
+  }
+
+  const transporter = nodemailer.createTransport({
+    host: process.env.SMTP_HOST || 'smtp.gmail.com',
+    port: parseInt(process.env.SMTP_PORT || '587', 10),
+    secure: process.env.SMTP_SECURE === 'true',
+    family: 4,
+    connectionTimeout: 10000,
+    auth: {
+      user: emailUser,
+      pass: emailPass
+    }
+  });
+
+  await transporter.sendMail({
+    from: `"AP Civic Reporter" <${emailUser}>`,
+    to: toEmail,
+    subject: `${otp} is your AP Civic Reporter verification code`,
+    text: `Your AP Civic Problem Reporter verification OTP is: ${otp}. It expires in 10 minutes.`,
+    html: htmlContent
+  });
+}
 
 // Helper function to fetch URL to base64
 async function urlToBase64(url) {
@@ -118,84 +194,186 @@ app.get('/notifications', authenticateToken, async (req, res) => {
   }
 });
 
-// Send OTP Route
-// /send-otp: to handle client requests for /send-otp and it processes the request to interact with database/AI and returns a response
-app.post('/send-otp', (req, res) => {
-  const { identifier } = req.body;
-  if (!identifier) return res.status(400).json({ error: 'Email or phone required' });
-
-  const otp = generateOTP();
-  otpStore.set(identifier, { otp, expiresAt: Date.now() + 10 * 60 * 1000 });
-
-  console.log(`\n========================================`);
-  console.log(`≡뿯ƽ뿯½뿯½ MOCK OTP SENT ≡뿯ƽ뿯½뿯½`);
-  console.log(`To: ${identifier}`);
-  console.log(`Code: ${otp}`);
-  console.log(`========================================\n`);
-
-  res.json({ message: 'Verification code sent successfully' });
-});
-
-// Verify OTP Route
-// /verify-otp: to handle client requests for /verify-otp and it processes the request to interact with database/AI and returns a response
-app.post('/verify-otp', (req, res) => {
-  const { identifier, otp } = req.body;
-  if (!identifier || !otp) return res.status(400).json({ error: 'Identifier and OTP required' });
-
-  const record = otpStore.get(identifier);
-  if (!record) return res.status(400).json({ error: 'No OTP requested for this identifier' });
-  
-  if (Date.now() > record.expiresAt) {
-    otpStore.delete(identifier);
-    return res.status(400).json({ error: 'OTP has expired' });
+// Send Email OTP Route (Mandatory Email Verification for Registration)
+app.post('/send-email-otp', async (req, res) => {
+  const cleanEmail = (req.body.email || req.body.identifier || '').trim().toLowerCase();
+  if (!isValidEmail(cleanEmail)) {
+    return res.status(400).json({ error: 'Please enter a valid email address.' });
   }
 
-  if (record.otp === otp) {
-    otpStore.delete(identifier); 
-    res.json({ message: 'OTP verified successfully' });
-  } else {
-    res.status(400).json({ error: 'Invalid OTP' });
+  try {
+    // Reject if email is already registered to another user
+    const existing = await db.query(
+      `SELECT id FROM users WHERE LOWER(email) = $1 OR LOWER(identifier) = $1`,
+      [cleanEmail]
+    );
+    if (existing.rows.length > 0) {
+      return res.status(400).json({ error: 'This email address is already registered. Please log in.' });
+    }
+
+    const otp = generateOTP();
+    const otpHash = await bcrypt.hash(otp, 8);
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
+
+    await db.query(
+      `INSERT INTO email_otps (email, otp_hash, expires_at, attempts, verified, created_at)
+       VALUES ($1, $2, $3, 0, FALSE, CURRENT_TIMESTAMP)
+       ON CONFLICT (email)
+       DO UPDATE SET otp_hash = EXCLUDED.otp_hash, expires_at = EXCLUDED.expires_at, attempts = 0, verified = FALSE, created_at = CURRENT_TIMESTAMP`,
+      [cleanEmail, otpHash, expiresAt]
+    );
+
+    await sendOTPEmail(cleanEmail, otp);
+    res.json({ success: true, message: `6-digit verification OTP sent to ${cleanEmail}` });
+  } catch (err) {
+    console.error('Send Email OTP error:', err.message);
+    res.status(500).json({
+      error: err.message.includes('Invalid login') || err.message.includes('535')
+        ? 'Server email SMTP credentials need to be updated (Gmail App Password rejected).'
+        : `Failed to send verification email: ${err.message}`
+    });
   }
 });
 
-// Register Route
+// Verify Email OTP Route
+app.post('/verify-email-otp', async (req, res) => {
+  const cleanEmail = (req.body.email || req.body.identifier || '').trim().toLowerCase();
+  const otp = (req.body.otp || '').toString().trim();
+
+  if (!isValidEmail(cleanEmail) || !/^\d{6}$/.test(otp)) {
+    return res.status(400).json({ error: 'Valid email address and 6-digit OTP are required.' });
+  }
+
+  try {
+    const result = await db.query(`SELECT * FROM email_otps WHERE email = $1`, [cleanEmail]);
+    const record = result.rows[0];
+    if (!record) {
+      return res.status(400).json({ error: 'No OTP requested for this email. Please tap Send OTP first.' });
+    }
+
+    if (new Date() > new Date(record.expires_at)) {
+      return res.status(400).json({ error: 'OTP has expired. Please request a new code.' });
+    }
+
+    if (record.attempts >= 5) {
+      return res.status(429).json({ error: 'Too many invalid attempts. Please request a new OTP.' });
+    }
+
+    const isMatch = await bcrypt.compare(otp, record.otp_hash);
+    if (!isMatch) {
+      await db.query(`UPDATE email_otps SET attempts = attempts + 1 WHERE email = $1`, [cleanEmail]);
+      return res.status(400).json({ error: 'Invalid OTP code. Please check your inbox and try again.' });
+    }
+
+    await db.query(`UPDATE email_otps SET verified = TRUE WHERE email = $1`, [cleanEmail]);
+
+    const emailVerificationToken = jwt.sign(
+      { email: cleanEmail, purpose: 'email_verification' },
+      SECRET_KEY,
+      { expiresIn: '30m' }
+    );
+
+    res.json({
+      success: true,
+      message: 'Email verified successfully!',
+      emailVerificationToken
+    });
+  } catch (err) {
+    console.error('Verify Email OTP error:', err.message);
+    res.status(500).json({ error: 'Failed to verify OTP' });
+  }
+});
+
+// Register Route (Mandatory Verified Email ID)
 // /register: to handle client requests for /register and it processes the request to interact with database/AI and returns a response
 app.post('/register', async (req, res) => {
-  const identifier = req.body.identifier || req.body.phone;
+  const identifier = (req.body.identifier || req.body.phone || '').trim();
+  const cleanEmail = (req.body.email || '').trim().toLowerCase();
+  const emailVerificationToken = req.body.emailVerificationToken;
   const password = req.body.password;
   const name = req.body.name;
   const securityQuestion = req.body.securityQuestion;
   const securityAnswer = req.body.securityAnswer;
-  if (!identifier || !password) return res.status(400).json({ error: 'Identifier and password required' });
+
+  if (!identifier || !/^\d{10}$/.test(identifier)) {
+    return res.status(400).json({ error: 'Valid 10-digit phone number is required.' });
+  }
+  if (!isValidEmail(cleanEmail)) {
+    return res.status(400).json({ error: 'Valid Email ID is mandatory.' });
+  }
+  if (!password || password.length < 6) {
+    return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+  }
+  if (!emailVerificationToken) {
+    return res.status(403).json({ error: 'Email verification via OTP is mandatory before registration.' });
+  }
 
   try {
+    // 1. Verify signed emailVerificationToken matches the submitted email
+    let decoded;
+    try {
+      decoded = jwt.verify(emailVerificationToken, SECRET_KEY);
+    } catch (tokenErr) {
+      return res.status(403).json({ error: 'Email verification expired or invalid. Please verify your email OTP again.' });
+    }
+
+    if (decoded.purpose !== 'email_verification' || decoded.email !== cleanEmail) {
+      return res.status(403).json({ error: 'Email does not match verified OTP email.' });
+    }
+
+    // 2. Confirm OTP record is verified in DB
+    const otpCheck = await db.query(`SELECT verified FROM email_otps WHERE email = $1`, [cleanEmail]);
+    if (!otpCheck.rows[0] || !otpCheck.rows[0].verified) {
+      return res.status(403).json({ error: 'Please complete OTP verification for this email ID.' });
+    }
+
+    // 3. Check duplicate phone or email
+    const dupCheck = await db.query(
+      `SELECT identifier, email FROM users WHERE identifier = $1 OR LOWER(email) = $2`,
+      [identifier, cleanEmail]
+    );
+    if (dupCheck.rows.length > 0) {
+      const existing = dupCheck.rows[0];
+      if (existing.identifier === identifier) {
+        return res.status(400).json({ error: 'Phone number is already registered' });
+      }
+      return res.status(400).json({ error: 'Email ID is already registered' });
+    }
+
     const hashedPassword = await bcrypt.hash(password, 10);
     const result = await db.query(
-      `INSERT INTO users (identifier, password, name, security_question, security_answer) VALUES ($1, $2, $3, $4, $5) RETURNING id`, 
-      [identifier, hashedPassword, name || '', securityQuestion || null, securityAnswer ? securityAnswer.toLowerCase().trim() : null]
+      `INSERT INTO users (identifier, email, email_verified, password, name, security_question, security_answer) VALUES ($1, $2, TRUE, $3, $4, $5, $6) RETURNING id`,
+      [identifier, cleanEmail, hashedPassword, name || '', securityQuestion || null, securityAnswer ? securityAnswer.toLowerCase().trim() : null]
     );
+
+    // Clean up used OTP record
+    await db.query(`DELETE FROM email_otps WHERE email = $1`, [cleanEmail]);
+
     res.status(201).json({ message: 'User created', userId: result.rows[0].id });
   } catch (error) {
-    if (error.message.includes('unique constraint')) {
-      return res.status(400).json({ error: 'Account with this email/phone already exists' });
+    if (error.message.includes('unique constraint') || error.code === '23505') {
+      return res.status(400).json({ error: 'Account with this email or phone already exists' });
     }
     res.status(500).json({ error: error.message });
   }
 });
 
-// Login Route
+// Login Route (Supports Phone number or Verified Email ID)
 // /login: to handle client requests for /login and it processes the request to interact with database/AI and returns a response
 app.post('/login', async (req, res) => {
-  const identifier = req.body.identifier || req.body.phone;
+  const identifier = (req.body.identifier || req.body.phone || '').trim();
   const password = req.body.password;
   console.log(`[LOGIN ATTEMPT] identifier: "${identifier}"`);
 
   if (!identifier || !password) {
-    return res.status(400).json({ error: 'Identifier and password required' });
+    return res.status(400).json({ error: 'Phone/Email and password required' });
   }
 
   try {
-    const result = await db.query(`SELECT * FROM users WHERE identifier = $1`, [identifier]);
+    const result = await db.query(
+      `SELECT * FROM users WHERE identifier = $1 OR LOWER(email) = LOWER($1)`,
+      [identifier]
+    );
     const user = result.rows[0];
     if (!user) {
       return res.status(400).json({ error: 'user is not registered' });
@@ -216,11 +394,11 @@ app.post('/login', async (req, res) => {
 // Get Security Question Route
 // /get-security-question: to handle client requests for /get-security-question and it processes the request to interact with database/AI and returns a response
 app.post('/get-security-question', async (req, res) => {
-  const { identifier } = req.body;
-  if (!identifier) return res.status(400).json({ error: 'Phone number required' });
+  const identifier = (req.body.identifier || '').trim();
+  if (!identifier) return res.status(400).json({ error: 'Phone number or Email required' });
 
   try {
-    const result = await db.query(`SELECT security_question FROM users WHERE identifier = $1`, [identifier]);
+    const result = await db.query(`SELECT security_question FROM users WHERE identifier = $1 OR LOWER(email) = LOWER($1)`, [identifier]);
     const user = result.rows[0];
     if (!user) return res.status(404).json({ error: 'User not found' });
     if (!user.security_question) return res.status(400).json({ error: 'No security question set for this account' });
@@ -234,11 +412,12 @@ app.post('/get-security-question', async (req, res) => {
 // Verify Security Answer Route
 // /verify-security-answer: to handle client requests for /verify-security-answer and it processes the request to interact with database/AI and returns a response
 app.post('/verify-security-answer', async (req, res) => {
-  const { identifier, answer } = req.body;
-  if (!identifier || !answer) return res.status(400).json({ error: 'Phone number and answer required' });
+  const identifier = (req.body.identifier || '').trim();
+  const { answer } = req.body;
+  if (!identifier || !answer) return res.status(400).json({ error: 'Phone/Email and answer required' });
 
   try {
-    const result = await db.query(`SELECT security_answer FROM users WHERE identifier = $1`, [identifier]);
+    const result = await db.query(`SELECT security_answer FROM users WHERE identifier = $1 OR LOWER(email) = LOWER($1)`, [identifier]);
     const user = result.rows[0];
     if (!user) return res.status(404).json({ error: 'User not found' });
     
@@ -255,12 +434,13 @@ app.post('/verify-security-answer', async (req, res) => {
 // Reset Password Route (via Security Question)
 // /reset-password: to handle client requests for /reset-password and it processes the request to interact with database/AI and returns a response
 app.post('/reset-password', async (req, res) => {
-  const { identifier, newPassword } = req.body;
-  if (!identifier || !newPassword) return res.status(400).json({ error: 'Phone number and new password required' });
+  const identifier = (req.body.identifier || '').trim();
+  const { newPassword } = req.body;
+  if (!identifier || !newPassword) return res.status(400).json({ error: 'Phone/Email and new password required' });
 
   try {
     const hashedNew = await bcrypt.hash(newPassword, 10);
-    await db.query('UPDATE users SET password = $1 WHERE identifier = $2', [hashedNew, identifier]);
+    await db.query('UPDATE users SET password = $1 WHERE identifier = $2 OR LOWER(email) = LOWER($2)', [hashedNew, identifier]);
     res.json({ message: 'Password reset successfully' });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -824,7 +1004,7 @@ app.get('/reports/:id', authenticateToken, async (req, res) => {
 // /user: to handle client requests for /user and it processes the request to interact with database/AI and returns a response
 app.get('/user', authenticateToken, async (req, res) => {
   try {
-    const result = await db.query(`SELECT id, identifier, name, points FROM users WHERE id = $1`, [req.user.userId]);
+    const result = await db.query(`SELECT id, identifier, email, email_verified, name, points FROM users WHERE id = $1`, [req.user.userId]);
     const user = result.rows[0];
     if (!user) return res.status(404).json({ error: 'User not found' });
     res.json(user);

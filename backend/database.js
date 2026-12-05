@@ -33,6 +33,20 @@ async function initDB() {
     await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS points INTEGER DEFAULT 0;`);
     await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS security_question TEXT;`);
     await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS security_answer TEXT;`);
+    await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT;`);
+    await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN DEFAULT FALSE;`);
+
+    // Create Email OTP Verification Table
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS email_otps (
+        email TEXT PRIMARY KEY,
+        otp_hash TEXT NOT NULL,
+        expires_at TIMESTAMP NOT NULL,
+        attempts INTEGER DEFAULT 0,
+        verified BOOLEAN DEFAULT FALSE,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
 
     // Create Staff Table
     await client.query(`
@@ -106,9 +120,11 @@ async function initDB() {
     await client.query(`ALTER TABLE reports ENABLE ROW LEVEL SECURITY;`);
     await client.query(`ALTER TABLE notifications ENABLE ROW LEVEL SECURITY;`);
     await client.query(`ALTER TABLE district_admins ENABLE ROW LEVEL SECURITY;`);
+    await client.query(`ALTER TABLE email_otps ENABLE ROW LEVEL SECURITY;`);
 
     // Performance Optimization: Add Indexes
     await client.query(`CREATE INDEX IF NOT EXISTS idx_users_identifier ON users(identifier);`);
+    await client.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users (LOWER(email)) WHERE email IS NOT NULL AND email != '';`);
     await client.query(`CREATE INDEX IF NOT EXISTS idx_reports_user_id ON reports(user_id);`);
     await client.query(`CREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status);`);
     await client.query(`CREATE INDEX IF NOT EXISTS idx_reports_district ON reports(district);`);
@@ -201,9 +217,10 @@ async function initDB() {
   }
 }
 
-initDB();
+const initPromise = initDB();
 
 module.exports = {
   query: (text, params) => pool.query(text, params),
-  pool
+  pool,
+  ready: initPromise
 };

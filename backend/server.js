@@ -57,11 +57,14 @@ const generateOTP = () => Math.floor(100000 + Math.random() * 900000).toString()
 // Validate email format
 const isValidEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((email || '').trim());
 
-// Send Email OTP using Resend API (if configured) or Nodemailer Gmail SMTP
+// Send Email OTP using HTTPS Email Relay (Google Apps Script / Brevo / Resend) or Nodemailer SMTP fallback
 async function sendOTPEmail(toEmail, otp) {
   const emailUser = (process.env.EMAIL_USER || 'aicommunityproblemreporter@gmail.com').trim();
   const emailPass = (process.env.EMAIL_PASS || '').trim();
+  const emailWebhookUrl = (process.env.EMAIL_WEBHOOK_URL || '').trim();
+  const brevoApiKey = (process.env.BREVO_API_KEY || '').trim();
   const resendApiKey = (process.env.RESEND_API_KEY || '').trim();
+  const subject = `${otp} is your AP Civic Reporter verification code`;
 
   const htmlContent = `
     <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 520px; margin: 0 auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden;">
@@ -84,6 +87,49 @@ async function sendOTPEmail(toEmail, otp) {
     </div>
   `;
 
+  // 1. Google Apps Script Web App HTTPS Relay (sends directly from aicommunityproblemreporter@gmail.com over port 443)
+  if (emailWebhookUrl) {
+    const resp = await fetch(emailWebhookUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        secret: (process.env.EMAIL_WEBHOOK_SECRET || '').trim(),
+        to: toEmail,
+        subject,
+        html: htmlContent,
+        text: `Your AP Civic Problem Reporter verification OTP is: ${otp}. It expires in 10 minutes.`
+      })
+    });
+    const bodyText = await resp.text();
+    if (!resp.ok) {
+      throw new Error(`Email webhook error (${resp.status}): ${bodyText}`);
+    }
+    return;
+  }
+
+  // 2. Brevo HTTPS Transactional Email API (port 443)
+  if (brevoApiKey) {
+    const resp = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'api-key': brevoApiKey,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        sender: { name: 'AP Civic Reporter', email: emailUser },
+        to: [{ email: toEmail }],
+        subject,
+        htmlContent
+      })
+    });
+    if (!resp.ok) {
+      const errBody = await resp.text();
+      throw new Error(`Brevo API error: ${errBody}`);
+    }
+    return;
+  }
+
+  // 3. Resend HTTPS API (port 443)
   if (resendApiKey) {
     const resp = await fetch('https://api.resend.com/emails', {
       method: 'POST',
@@ -94,7 +140,7 @@ async function sendOTPEmail(toEmail, otp) {
       body: JSON.stringify({
         from: process.env.RESEND_FROM || 'AP Civic Reporter <onboarding@resend.dev>',
         to: [toEmail],
-        subject: `${otp} is your AP Civic Reporter verification code`,
+        subject,
         html: htmlContent
       })
     });

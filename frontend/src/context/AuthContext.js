@@ -45,9 +45,21 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const sendEmailOtp = async (email) => {
+  const checkPhoneExists = async (phone) => {
     try {
-      const res = await axios.post(`${API_URL}/send-email-otp`, { email });
+      const res = await axios.post(`${API_URL}/check-phone`, { phone });
+      return { exists: !!res.data.exists };
+    } catch (e) {
+      if (e.response?.status === 409) {
+        return { exists: true, message: e.response?.data?.error || 'Phone number already existed' };
+      }
+      return { exists: false };
+    }
+  };
+
+  const sendEmailOtp = async (email, phone = '') => {
+    try {
+      const res = await axios.post(`${API_URL}/send-email-otp`, { email, phone });
       return { success: true, message: res.data.message };
     } catch (e) {
       console.error(e);
@@ -147,6 +159,7 @@ export const AuthProvider = ({ children }) => {
         login,
         logout,
         register,
+        checkPhoneExists,
         sendEmailOtp,
         verifyEmailOtp,
         getSecurityQuestion,

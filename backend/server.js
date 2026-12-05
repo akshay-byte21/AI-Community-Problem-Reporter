@@ -261,21 +261,47 @@ app.get('/notifications', authenticateToken, async (req, res) => {
   }
 });
 
+// Check Phone Number Uniqueness Route
+app.post('/check-phone', async (req, res) => {
+  const phone = (req.body.phone || req.body.identifier || '').trim();
+  if (!phone || !/^\d{10}$/.test(phone)) {
+    return res.status(400).json({ error: 'Valid 10-digit phone number is required.' });
+  }
+  try {
+    const existing = await db.query(`SELECT id FROM users WHERE TRIM(identifier) = $1`, [phone]);
+    if (existing.rows.length > 0) {
+      return res.status(409).json({ exists: true, error: 'Phone number already existed' });
+    }
+    res.json({ exists: false });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Send Email OTP Route (Mandatory Email Verification for Registration)
 app.post('/send-email-otp', async (req, res) => {
   const cleanEmail = (req.body.email || req.body.identifier || '').trim().toLowerCase();
+  const phone = (req.body.phone || '').trim();
   if (!isValidEmail(cleanEmail)) {
     return res.status(400).json({ error: 'Please enter a valid email address.' });
   }
 
   try {
+    // Reject immediately if the phone number already exists
+    if (phone) {
+      const existingPhone = await db.query(`SELECT id FROM users WHERE TRIM(identifier) = $1`, [phone]);
+      if (existingPhone.rows.length > 0) {
+        return res.status(409).json({ error: 'Phone number already existed' });
+      }
+    }
+
     // Reject if email is already registered to another user
     const existing = await db.query(
       `SELECT id FROM users WHERE LOWER(email) = $1 OR LOWER(identifier) = $1`,
       [cleanEmail]
     );
     if (existing.rows.length > 0) {
-      return res.status(400).json({ error: 'This email address is already registered. Please log in.' });
+      return res.status(409).json({ error: 'This email address is already registered. Please log in.' });
     }
 
     const otp = generateOTP();
@@ -396,15 +422,15 @@ app.post('/register', async (req, res) => {
 
     // 3. Check duplicate phone or email
     const dupCheck = await db.query(
-      `SELECT identifier, email FROM users WHERE identifier = $1 OR LOWER(email) = $2`,
+      `SELECT identifier, email FROM users WHERE TRIM(identifier) = $1 OR LOWER(email) = $2`,
       [identifier, cleanEmail]
     );
     if (dupCheck.rows.length > 0) {
       const existing = dupCheck.rows[0];
-      if (existing.identifier === identifier) {
-        return res.status(400).json({ error: 'Phone number is already registered' });
+      if ((existing.identifier || '').trim() === identifier) {
+        return res.status(409).json({ error: 'Phone number already existed' });
       }
-      return res.status(400).json({ error: 'Email ID is already registered' });
+      return res.status(409).json({ error: 'Email ID already existed' });
     }
 
     const hashedPassword = await bcrypt.hash(password, 10);
@@ -419,7 +445,10 @@ app.post('/register', async (req, res) => {
     res.status(201).json({ message: 'User created', userId: result.rows[0].id });
   } catch (error) {
     if (error.message.includes('unique constraint') || error.code === '23505') {
-      return res.status(400).json({ error: 'Account with this email or phone already exists' });
+      if (error.constraint && error.constraint.includes('email')) {
+        return res.status(409).json({ error: 'Email ID already existed' });
+      }
+      return res.status(409).json({ error: 'Phone number already existed' });
     }
     res.status(500).json({ error: error.message });
   }

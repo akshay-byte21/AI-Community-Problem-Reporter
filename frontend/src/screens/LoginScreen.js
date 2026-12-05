@@ -30,6 +30,7 @@ const LoginScreen = ({ navigation }) => {
   const {
     login,
     register,
+    checkPhoneExists,
     sendEmailOtp,
     verifyEmailOtp,
     getSecurityQuestion,
@@ -44,6 +45,7 @@ const LoginScreen = ({ navigation }) => {
 
   // Core Auth States
   const [identifier, setIdentifier] = useState('');
+  const [phoneError, setPhoneError] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -73,6 +75,26 @@ const LoginScreen = ({ navigation }) => {
     const t = setTimeout(() => setResendTimer((prev) => prev - 1), 1000);
     return () => clearTimeout(t);
   }, [resendTimer]);
+
+  // Real-time check for duplicate 10-digit phone number during Sign Up
+  useEffect(() => {
+    if (isLogin || isForgotPassword) {
+      setPhoneError('');
+      return;
+    }
+    const cleanPhone = identifier.trim();
+    if (/^\d{10}$/.test(cleanPhone)) {
+      let active = true;
+      checkPhoneExists(cleanPhone).then((res) => {
+        if (active) {
+          setPhoneError(res.exists ? (res.message || 'Phone number already existed') : '');
+        }
+      });
+      return () => { active = false; };
+    } else {
+      setPhoneError('');
+    }
+  }, [identifier, isLogin, isForgotPassword]);
 
   const triggerShake = () => {
     Animated.sequence([
@@ -117,6 +139,16 @@ const LoginScreen = ({ navigation }) => {
   };
 
   const handleSendOtp = async () => {
+    const cleanPhone = identifier.trim();
+    if (!/^\d{10}$/.test(cleanPhone)) {
+      Alert.alert('Phone Required', 'Please enter a valid 10-digit Phone number first.');
+      return;
+    }
+    if (phoneError) {
+      Alert.alert('Already Existed', 'Phone number already existed. Please log in instead.');
+      return;
+    }
+
     const cleanEmail = email.trim().toLowerCase();
     if (!isValidEmail(cleanEmail)) {
       Alert.alert('Invalid Email', 'Please enter a valid Email ID (e.g., name@gmail.com).');
@@ -124,7 +156,7 @@ const LoginScreen = ({ navigation }) => {
     }
 
     setSendingOtp(true);
-    const res = await sendEmailOtp(cleanEmail);
+    const res = await sendEmailOtp(cleanEmail, cleanPhone);
     setSendingOtp(false);
 
     if (res.success) {
@@ -179,6 +211,10 @@ const LoginScreen = ({ navigation }) => {
   const handleCreateAccount = async () => {
     if (!identifier || identifier.length !== 10 || !/^\d+$/.test(identifier)) {
       Alert.alert('Error', 'Please enter a valid 10-digit Phone number');
+      return;
+    }
+    if (phoneError) {
+      Alert.alert('Already Existed', 'Phone number already existed. Please log in instead.');
       return;
     }
     if (!isValidEmail(email)) {
@@ -437,11 +473,11 @@ const LoginScreen = ({ navigation }) => {
             ) : (
               <Animated.View style={[styles.form, { opacity: fadeAnimation, transform: [{ translateY: slideAnimation }] }]}>
                 {/* Phone / Login Identifier */}
-                <View style={styles.inputWrapper}>
+                <View style={[styles.inputWrapper, !isLogin && phoneError ? styles.errorInputWrapper : null]}>
                   <Ionicons
                     name={isLogin ? 'person-outline' : 'call-outline'}
                     size={20}
-                    color="#64748B"
+                    color={!isLogin && phoneError ? '#DC2626' : '#64748B'}
                     style={styles.inputIcon}
                   />
                   <TextInput
@@ -455,6 +491,13 @@ const LoginScreen = ({ navigation }) => {
                     autoCapitalize="none"
                   />
                 </View>
+
+                {!isLogin && phoneError ? (
+                  <View style={styles.phoneErrorBanner}>
+                    <Ionicons name="alert-circle" size={16} color="#DC2626" />
+                    <Text style={styles.phoneErrorText}>{phoneError}. Please log in instead.</Text>
+                  </View>
+                ) : null}
 
                 {!isLogin && (
                   <>
@@ -757,6 +800,29 @@ const styles = StyleSheet.create({
   verifiedInputWrapper: {
     borderColor: '#10B981',
     backgroundColor: '#F0FDF4',
+  },
+  errorInputWrapper: {
+    borderColor: '#EF4444',
+    backgroundColor: '#FEF2F2',
+    marginBottom: 8,
+  },
+  phoneErrorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    marginBottom: 14,
+    gap: 6,
+  },
+  phoneErrorText: {
+    color: '#B91C1C',
+    fontSize: 12,
+    fontWeight: '700',
+    flex: 1,
   },
   inputIcon: {
     paddingHorizontal: 14,

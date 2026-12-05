@@ -124,6 +124,7 @@ async function initDB() {
 
     // Performance Optimization: Add Indexes
     await client.query(`CREATE INDEX IF NOT EXISTS idx_users_identifier ON users(identifier);`);
+    await client.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone_unique ON users (TRIM(identifier));`);
     await client.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users (LOWER(email)) WHERE email IS NOT NULL AND email != '';`);
     await client.query(`CREATE INDEX IF NOT EXISTS idx_reports_user_id ON reports(user_id);`);
     await client.query(`CREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status);`);

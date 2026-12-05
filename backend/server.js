@@ -101,8 +101,8 @@ async function sendOTPEmail(toEmail, otp) {
       })
     });
     const bodyText = await resp.text();
-    if (!resp.ok) {
-      throw new Error(`Email webhook error (${resp.status}): ${bodyText}`);
+    if (!resp.ok || bodyText.trim() !== 'OK') {
+      throw new Error(`Email webhook error (${resp.status}): ${bodyText.slice(0, 150)}`);
     }
     return;
   }

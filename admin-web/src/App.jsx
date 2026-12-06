@@ -1,219 +1,216 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import axios from 'axios';
-import { LayoutDashboard, FileText, ListTree, Building2, Users, FileBarChart, PieChart, Bell, Settings, MapPin, Plus } from 'lucide-react';
-
+import {
+  FileText,
+  Clock,
+  CheckCircle2,
+  Activity,
+  X,
+  CheckCircle,
+  AlertCircle,
+  Bell,
+  ArrowUpRight
+} from 'lucide-react';
+import './App.css';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
 import StatCard from './components/StatCard';
 import DashboardMap from './components/DashboardMap';
 import DepartmentChart from './components/DepartmentChart';
 import RecentComplaints from './components/RecentComplaints';
-import UsersView from './components/UsersView';
 import ComplaintsView from './components/ComplaintsView';
 import CategoriesView from './components/CategoriesView';
 import DepartmentsView from './components/DepartmentsView';
+import UsersView from './components/UsersView';
 import ReportsModule from './components/ReportsModule';
 import AnalyticsModule from './components/AnalyticsModule';
 import NotificationsModule from './components/NotificationsModule';
 import AdminLogin from './components/AdminLogin';
 
-// Bypass localtunnel warning screen
-axios.defaults.headers.common['Bypass-Tunnel-Reminder'] = 'true';
-axios.defaults.headers.common['User-Agent'] = 'axios/0.21.1';
+const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+const API_URL = isLocalhost ? 'http://localhost:5001' : window.location.origin;
 
 function App() {
+  const [adminToken, setAdminToken] = useState(() => localStorage.getItem('admin_token') || null);
   const [adminUser, setAdminUser] = useState(() => {
     try {
       const saved = localStorage.getItem('admin_user');
       return saved ? JSON.parse(saved) : null;
-    } catch (e) {
+    } catch {
       return null;
     }
   });
 
   const [selectedDistrict, setSelectedDistrict] = useState(() => {
     try {
-      const savedUser = localStorage.getItem('admin_user');
-      if (savedUser) {
-        const parsed = JSON.parse(savedUser);
-        if (parsed.role === 'district_admin' && parsed.district) {
-          return parsed.district;
-        }
-      }
-      return 'All Districts';
-    } catch (e) {
+      const saved = localStorage.getItem('admin_user');
+      const parsed = saved ? JSON.parse(saved) : null;
+      return parsed && parsed.role === 'district_admin' ? parsed.district : 'All Districts';
+    } catch {
       return 'All Districts';
     }
   });
 
-  const [reports, setReports] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('Dashboard');
-  const [notifications, setNotifications] = useState([]);
-  
-  const prevReportsRef = useRef([]);
-  const prevUsersRef = useRef([]);
+  const [complaintStatusPreset, setComplaintStatusPreset] = useState('All');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  // Use relative path when served by the backend directly
-  const API_URL = '';
+  const [reports, setReports] = useState([]);
+  const [usersCount, setUsersCount] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [notifications, setNotifications] = useState([]);
+  const [toasts, setToasts] = useState([]);
+  const [lastSyncedAt, setLastSyncedAt] = useState(null);
+
+  const knownReportIds = useRef(new Set());
+  const isFirstFetch = useRef(true);
+
+  const addToast = useCallback((message, type = 'info', title = null) => {
+    const id = Date.now() + Math.random();
+    setToasts((prev) => [{ id, message, type, title }, ...prev].slice(0, 4));
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4500);
+  }, []);
 
   const handleLogin = (token, admin) => {
     localStorage.setItem('admin_token', token);
     localStorage.setItem('admin_user', JSON.stringify(admin));
+    setAdminToken(token);
     setAdminUser(admin);
-    if (admin.role === 'district_admin' && admin.district) {
+    if (admin.role === 'district_admin') {
       setSelectedDistrict(admin.district);
     } else {
       setSelectedDistrict('All Districts');
     }
+    knownReportIds.current = new Set();
+    isFirstFetch.current = true;
+    addToast(`Signed in as ${admin.role === 'super_admin' ? 'State Super Admin' : `${admin.district} Officer`}`, 'success', 'Session Active');
   };
 
   const handleLogout = () => {
     localStorage.removeItem('admin_token');
     localStorage.removeItem('admin_user');
+    setAdminToken(null);
     setAdminUser(null);
-    setSelectedDistrict('All Districts');
+    setReports([]);
+    knownReportIds.current = new Set();
+    isFirstFetch.current = true;
   };
 
+  const fetchData = useCallback(async (manual = false) => {
+    if (!adminToken) return;
+    if (manual) setIsRefreshing(true);
+
+    try {
+      const distParam =
+        selectedDistrict && selectedDistrict !== 'All Districts'
+          ? `?district=${encodeURIComponent(selectedDistrict)}`
+          : '';
+
+      const [reportsRes, usersRes] = await Promise.all([
+        axios.get(`${API_URL}/admin/reports${distParam}`),
+        axios.get(`${API_URL}/admin/users`)
+      ]);
+
+      const fetchedReports = reportsRes.data.reports || [];
+      setReports(fetchedReports);
+      setUsersCount((usersRes.data.users || []).length);
+      setLastSyncedAt(new Date());
+
+      if (isFirstFetch.current) {
+        fetchedReports.forEach((r) => knownReportIds.current.add(r.id));
+        isFirstFetch.current = false;
+      } else {
+        const newNotifications = [];
+        fetchedReports.forEach((r) => {
+          if (!knownReportIds.current.has(r.id)) {
+            knownReportIds.current.add(r.id);
+            const title = `New ${r.category} Complaint (#${r.id})`;
+            const message = `${r.user_name || 'A citizen'} reported an issue at ${r.address || r.district || 'AP'}`;
+            newNotifications.push({
+              id: Date.now() + r.id,
+              title,
+              message,
+              category: r.category,
+              district: r.district || 'Andhra Pradesh',
+              time: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
+            });
+            addToast(message, 'info', title);
+          }
+        });
+        if (newNotifications.length > 0) {
+          setNotifications((prev) => [...newNotifications, ...prev]);
+        }
+      }
+
+      if (manual) {
+        addToast('Synced latest citizen complaints and field updates.', 'success', 'Data Refreshed');
+      }
+      setLoading(false);
+    } catch (error) {
+      console.error('Error fetching dashboard data:', error);
+      if (manual) addToast('Unable to refresh data from server.', 'error', 'Sync Error');
+      setLoading(false);
+    } finally {
+      if (manual) setIsRefreshing(false);
+    }
+  }, [adminToken, selectedDistrict, addToast]);
+
   useEffect(() => {
-    if (!adminUser) return;
+    if (!adminToken) return;
+    knownReportIds.current = new Set();
+    isFirstFetch.current = true;
+    setLoading(true);
+    fetchData(false);
+    const interval = setInterval(() => fetchData(false), 5000);
+    return () => clearInterval(interval);
+  }, [adminToken, selectedDistrict, fetchData]);
 
-    const fetchReports = async () => {
-      try {
-        const distParam = (adminUser.role === 'district_admin') 
-          ? `?district=${encodeURIComponent(adminUser.district)}`
-          : (selectedDistrict && selectedDistrict !== 'All Districts' ? `?district=${encodeURIComponent(selectedDistrict)}` : '');
-
-        const response = await axios.get(`${API_URL}/admin/reports${distParam}`);
-        const newReports = response.data.reports || [];
-        
-        // Detect new or updated reports for live notifications
-        if (prevReportsRef.current.length > 0) {
-          const prevMap = new Map(prevReportsRef.current.map(r => [r.id, r]));
-          const newNotifs = [];
-          
-          newReports.forEach(r => {
-            const prev = prevMap.get(r.id);
-            if (!prev) {
-              newNotifs.push({
-                id: `new_${r.id}_${Date.now()}`,
-                title: 'New Complaint Registered',
-                message: `[${r.district || 'District'}] A new complaint (${r.category}) was submitted in ${r.department}.`,
-                time: new Date().toLocaleTimeString()
-              });
-            } else if (prev.status !== r.status) {
-              newNotifs.push({
-                id: `upd_${r.id}_${Date.now()}`,
-                title: 'Complaint Status Updated',
-                message: `Complaint #${r.id} status changed from ${prev.status} to ${r.status}.`,
-                time: new Date().toLocaleTimeString()
-              });
-            }
-          });
-          
-          if (newNotifs.length > 0) {
-            setNotifications(prev => [...newNotifs, ...prev]);
-          }
-        }
-        
-        prevReportsRef.current = newReports;
-        setReports(newReports);
-      } catch (error) {
-        console.error('Error fetching reports:', error);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    const fetchUsersForNotifications = async () => {
-      try {
-        const response = await axios.get(`${API_URL}/admin/users`);
-        const newUsers = response.data.users || [];
-        
-        if (prevUsersRef.current.length > 0 && newUsers.length > prevUsersRef.current.length) {
-          const prevIds = new Set(prevUsersRef.current.map(u => u.id));
-          const newNotifs = [];
-          
-          newUsers.forEach(u => {
-            if (!prevIds.has(u.id)) {
-              newNotifs.push({
-                id: `user_${u.id}_${Date.now()}`,
-                title: 'New User Registered',
-                message: `A new citizen (${u.name || 'Citizen'}) has joined the platform.`,
-                time: new Date().toLocaleTimeString()
-              });
-            }
-          });
-          
-          if (newNotifs.length > 0) {
-            setNotifications(prev => [...newNotifs, ...prev]);
-          }
-        }
-        
-        prevUsersRef.current = newUsers;
-      } catch (error) {
-        console.error('Error fetching users:', error);
-      }
-    };
-    
-    fetchReports();
-    fetchUsersForNotifications();
-
-    const intervalId = setInterval(() => {
-      fetchReports();
-      fetchUsersForNotifications();
-    }, 5000);
-    
-    return () => clearInterval(intervalId);
-  }, [adminUser, selectedDistrict]);
-
-  // If not logged in, render the District Login Portal
-  if (!adminUser) {
+  if (!adminToken || !adminUser) {
     return <AdminLogin onLogin={handleLogin} API_URL={API_URL} />;
   }
 
-  // Filter reports strictly for the active district (all 26 AP districts)
-  const filteredReports = reports.filter(r => {
-    if (!selectedDistrict || selectedDistrict === 'All Districts') return true;
-    const cleanSel = selectedDistrict.trim().toLowerCase();
-    const rDist = (r.district || '').trim().toLowerCase();
-    return rDist === cleanSel || rDist.includes(cleanSel) || cleanSel.includes(rDist);
+  const filteredReports = reports.filter((r) => {
+    if (selectedDistrict === 'All Districts') return true;
+    return (r.district || '').toLowerCase() === selectedDistrict.toLowerCase();
   });
 
-  // Calculate MoM trend
-  const calculateTrend = (filterFn) => {
-    const now = new Date();
-    const currentMonth = now.getMonth();
-    const currentYear = now.getFullYear();
+  const totalComplaints = filteredReports.length;
+  const pendingReview = filteredReports.filter((r) => r.status === 'Submitted').length;
+  const inProgress = filteredReports.filter((r) => r.status === 'In Progress').length;
+  const solvedCount = filteredReports.filter((r) => r.status === 'Solved' || r.status === 'Completed').length;
+  const resolutionRate = totalComplaints > 0 ? `${Math.round((solvedCount / totalComplaints) * 100)}%` : '0%';
 
-    const lastMonth = currentMonth === 0 ? 11 : currentMonth - 1;
-    const lastMonthYear = currentMonth === 0 ? currentYear - 1 : currentYear;
+  const now = new Date();
+  const currentMonth = now.getMonth();
+  const currentYear = now.getFullYear();
 
-    const filtered = filterFn ? filteredReports.filter(filterFn) : filteredReports;
-    
-    let currCount = 0;
-    let prevCount = 0;
+  const thisMonthCount = filteredReports.filter((r) => {
+    const d = new Date(r.created_at);
+    return d.getMonth() === currentMonth && d.getFullYear() === currentYear;
+  }).length;
 
-    filtered.forEach(r => {
-      const d = new Date(r.created_at);
-      if (d.getMonth() === currentMonth && d.getFullYear() === currentYear) currCount++;
-      else if (d.getMonth() === lastMonth && d.getFullYear() === lastMonthYear) prevCount++;
-    });
+  const prevMonthCount = filteredReports.filter((r) => {
+    const d = new Date(r.created_at);
+    const pm = currentMonth === 0 ? 11 : currentMonth - 1;
+    const py = currentMonth === 0 ? currentYear - 1 : currentYear;
+    return d.getMonth() === pm && d.getFullYear() === py;
+  }).length;
 
-    if (prevCount === 0) return currCount > 0 ? '+100%' : '0%';
-    const pct = ((currCount - prevCount) / prevCount) * 100;
-    return (pct > 0 ? '+' : '') + pct.toFixed(1) + '%';
+  const calculateTrend = () => {
+    if (prevMonthCount === 0) {
+      return thisMonthCount > 0 ? `+${thisMonthCount} new` : 'No change';
+    }
+    const diff = ((thisMonthCount - prevMonthCount) / prevMonthCount) * 100;
+    return diff >= 0 ? `+${diff.toFixed(0)}%` : `${diff.toFixed(0)}%`;
   };
 
-  // Calculate stats for active district
-  const totalComplaints = filteredReports.length;
-  const pendingFilter = r => r.status === 'Pending' || r.status === 'Under Review' || r.status === 'In Progress';
-  const resolvedFilter = r => r.status === 'Completed' || r.status === 'Solved';
-  const criticalFilter = r => r.category === 'Road Damage' && (r.status === 'Pending' || r.status === 'In Progress');
-
-  const pendingCount = filteredReports.filter(pendingFilter).length;
-  const resolvedCount = filteredReports.filter(resolvedFilter).length;
-  const criticalCount = filteredReports.filter(criticalFilter).length;
+  const navigateToComplaints = (status = 'All') => {
+    setComplaintStatusPreset(status);
+    setActiveTab('Complaints');
+  };
 
   const renderContent = () => {
     switch (activeTab) {
@@ -221,103 +218,227 @@ function App() {
         return (
           <>
             <div className="stats-grid">
-              <StatCard 
-                title={selectedDistrict === 'All Districts' ? 'Total Complaints (State)' : `Complaints (${selectedDistrict})`} 
-                value={totalComplaints} 
-                icon={<FileText size={24} color="#1B8C4A" />} 
-                iconBg="#d1fae5" 
-                trend={calculateTrend()} 
+              <StatCard
+                title={selectedDistrict === 'All Districts' ? 'Total Complaints (State)' : `Total (${selectedDistrict})`}
+                value={totalComplaints}
+                icon={<FileText size={22} color="#059669" />}
+                iconBg="#ecfdf5"
+                trend={calculateTrend()}
+                subtitle="vs last month"
+                onClick={() => navigateToComplaints('All')}
               />
-              <StatCard 
-                title="Pending / Active" 
-                value={pendingCount} 
-                icon={<PieChart size={24} color="#ea580c" />} 
-                iconBg="#ffedd5" 
-                trend={calculateTrend(pendingFilter)} 
+              <StatCard
+                title="Pending Review"
+                value={pendingReview}
+                icon={<Clock size={22} color="#d97706" />}
+                iconBg="#fffbeb"
+                trend={pendingReview > 0 ? 'Needs Triage' : 'All Clear'}
+                trendDanger={pendingReview > 0}
+                subtitle="Awaiting assignment"
+                onClick={() => navigateToComplaints('Submitted')}
               />
-              <StatCard 
-                title="Resolved" 
-                value={resolvedCount} 
-                icon={<Settings size={24} color="#16a34a" />} 
-                iconBg="#dcfce7" 
-                trend={calculateTrend(resolvedFilter)} 
+              <StatCard
+                title="In Field Progress"
+                value={inProgress}
+                icon={<Activity size={22} color="#2563eb" />}
+                iconBg="#eff6ff"
+                trend={`${inProgress} active`}
+                subtitle="Assigned to agents"
+                onClick={() => navigateToComplaints('In Progress')}
               />
-              <StatCard 
-                title="Critical" 
-                value={criticalCount} 
-                icon={<Bell size={24} color="#ef4444" />} 
-                iconBg="#fee2e2" 
-                trend={calculateTrend(criticalFilter)} 
-                trendDanger={true}
+              <StatCard
+                title="Resolved Issues"
+                value={solvedCount}
+                icon={<CheckCircle2 size={22} color="#059669" />}
+                iconBg="#dcfce7"
+                trend={resolutionRate}
+                subtitle={`Completion rate · ${usersCount} citizens`}
+                onClick={() => navigateToComplaints('Completed')}
               />
             </div>
 
             <div className="middle-grid">
               <div className="card">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-                  <h2 className="card-title" style={{ marginBottom: 0 }}>
-                    {selectedDistrict === 'All Districts' ? 'Statewide Complaint Map' : `${selectedDistrict} District Map`}
-                  </h2>
-                  <span style={{ fontSize: '0.8rem', color: '#15803d', fontWeight: 600 }}>
-                    Active Problems
+                <div className="card-header" style={{ marginBottom: '0.85rem' }}>
+                  <div>
+                    <h2 className="card-title">
+                      {selectedDistrict === 'All Districts'
+                        ? 'Andhra Pradesh Live Issue Map'
+                        : `${selectedDistrict} District Live Map`}
+                    </h2>
+                    <div className="card-subtitle">
+                      Click any marker to inspect citizen coordinates & original photos
+                    </div>
+                  </div>
+                  <span className="badge badge-others" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                    {filteredReports.length} Geo-Pinned
                   </span>
                 </div>
                 <DashboardMap reports={filteredReports} selectedDistrict={selectedDistrict} />
               </div>
+
               <div className="card">
-                <h2 className="card-title">Department Distribution</h2>
+                <div className="card-header" style={{ marginBottom: '0.65rem' }}>
+                  <div>
+                    <h2 className="card-title">Department Share</h2>
+                    <div className="card-subtitle">Active workload by municipal dept</div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    style={{ padding: '0.35rem 0.6rem', fontSize: '0.78rem' }}
+                    onClick={() => setActiveTab('Departments')}
+                  >
+                    Manage <ArrowUpRight size={14} />
+                  </button>
+                </div>
                 <DepartmentChart reports={filteredReports} />
               </div>
             </div>
 
-            <div className="card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-                <h2 className="card-title" style={{ marginBottom: 0 }}>Recent Complaints ({selectedDistrict})</h2>
-                <button onClick={() => setActiveTab('Complaints')} style={{ background: 'none', border: 'none', color: '#1B8C4A', cursor: 'pointer', fontWeight: 600, fontSize: '0.9rem' }}>View All</button>
-              </div>
-              <RecentComplaints reports={filteredReports} API_URL={API_URL} />
-            </div>
+            <RecentComplaints
+              reports={filteredReports}
+              API_URL={API_URL}
+              limit={8}
+              onViewAll={() => navigateToComplaints('All')}
+              onRefresh={() => fetchData(false)}
+              onToast={addToast}
+            />
           </>
         );
       case 'Complaints':
-        return <ComplaintsView reports={filteredReports} API_URL={API_URL} />;
+        return (
+          <ComplaintsView
+            reports={filteredReports}
+            API_URL={API_URL}
+            initialStatus={complaintStatusPreset}
+            onRefresh={() => fetchData(false)}
+            onToast={addToast}
+          />
+        );
       case 'Categories':
         return <CategoriesView reports={filteredReports} />;
       case 'Departments':
-        return <DepartmentsView reports={filteredReports} API_URL={API_URL} selectedDistrict={selectedDistrict} />;
+        return (
+          <DepartmentsView
+            reports={filteredReports}
+            API_URL={API_URL}
+            selectedDistrict={selectedDistrict}
+            onRefresh={() => fetchData(false)}
+            onToast={addToast}
+          />
+        );
       case 'Users':
         return <UsersView API_URL={API_URL} reports={filteredReports} />;
       case 'Reports':
-        return <ReportsModule reports={filteredReports} API_URL={API_URL} />;
+        return (
+          <ReportsModule
+            reports={filteredReports}
+            API_URL={API_URL}
+            onRefresh={() => fetchData(false)}
+            onToast={addToast}
+          />
+        );
       case 'Analytics':
         return <AnalyticsModule reports={filteredReports} />;
       case 'Notifications':
-        return <NotificationsModule notifications={notifications} onClear={() => setNotifications([])} />;
+        return (
+          <NotificationsModule
+            notifications={notifications}
+            onClear={() => setNotifications([])}
+            lastSyncedAt={lastSyncedAt}
+          />
+        );
       default:
-        return <div>Select a module</div>;
+        return null;
     }
   };
 
   return (
     <div className="app-container">
-      <Sidebar activeTab={activeTab} setActiveTab={setActiveTab} unreadCount={notifications.length} />
-      
+      <Sidebar
+        activeTab={activeTab}
+        setActiveTab={(tab) => {
+          if (tab === 'Complaints') setComplaintStatusPreset('All');
+          setActiveTab(tab);
+        }}
+        unreadCount={notifications.length}
+        pendingCount={pendingReview}
+        adminUser={adminUser}
+        isOpen={mobileMenuOpen}
+        onClose={() => setMobileMenuOpen(false)}
+      />
+
       <main className="main-content">
-        <Header 
+        <Header
           adminUser={adminUser}
           selectedDistrict={selectedDistrict}
           setSelectedDistrict={setSelectedDistrict}
           onLogout={handleLogout}
+          onToggleMobileMenu={() => setMobileMenuOpen((v) => !v)}
+          onRefresh={() => fetchData(true)}
+          isRefreshing={isRefreshing}
+          activeTab={activeTab}
         />
-        
-        {loading ? (
-          <div style={{ padding: '2rem', textAlign: 'center', color: '#6b7280' }}>
-            Loading district data...
-          </div>
-        ) : (
-          renderContent()
-        )}
+
+        <div className="page-body">
+          {loading ? (
+            <div className="card" style={{ padding: '4rem 2rem', textAlign: 'center', alignItems: 'center' }}>
+              <div
+                className="spin"
+                style={{
+                  width: '34px',
+                  height: '34px',
+                  border: '3px solid #e2e8f0',
+                  borderTopColor: '#10b981',
+                  borderRadius: '50%',
+                  marginBottom: '1rem'
+                }}
+              />
+              <div style={{ fontWeight: 700, fontSize: '1rem', color: '#0f172a' }}>
+                Loading Command Data...
+              </div>
+              <div style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', marginTop: '0.25rem' }}>
+                Synchronizing district records and field updates
+              </div>
+            </div>
+          ) : (
+            renderContent()
+          )}
+        </div>
       </main>
+
+      {/* Toast Stack */}
+      {toasts.length > 0 && (
+        <div className="toast-stack" aria-live="polite">
+          {toasts.map((toast) => (
+            <div key={toast.id} className="toast-item">
+              <div style={{ marginTop: '2px', flexShrink: 0 }}>
+                {toast.type === 'success' && <CheckCircle size={18} color="#34d399" />}
+                {toast.type === 'error' && <AlertCircle size={18} color="#f87171" />}
+                {toast.type === 'info' && <Bell size={18} color="#38bdf8" />}
+              </div>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                {toast.title && (
+                  <div style={{ fontWeight: 700, fontSize: '0.84rem', marginBottom: '0.15rem' }}>
+                    {toast.title}
+                  </div>
+                )}
+                <div style={{ fontSize: '0.8rem', color: '#cbd5e1', lineHeight: 1.4 }}>
+                  {toast.message}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setToasts((prev) => prev.filter((t) => t.id !== toast.id))}
+                style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: '2px' }}
+              >
+                <X size={15} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

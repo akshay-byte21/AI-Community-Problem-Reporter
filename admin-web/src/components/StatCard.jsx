@@ -1,20 +1,49 @@
 import React from 'react';
 
-// StatCard: to handle client requests for StatCard and it processes the request to interact with database/AI and returns a response
-const StatCard = ({ title, value, icon, iconBg, trend, trendDanger }) => {
+const StatCard = ({
+  title,
+  value,
+  icon,
+  iconBg,
+  trend,
+  trendDanger = false,
+  subtitle = 'vs previous month',
+  onClick
+}) => {
   return (
-    <div className="stat-card">
-      <div className="stat-icon" style={{ backgroundColor: iconBg }}>
-        {icon}
-      </div>
+    <div
+      className={`stat-card ${onClick ? 'interactive' : ''}`}
+      onClick={onClick}
+      role={onClick ? 'button' : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onKeyDown={onClick ? (e) => { if (e.key === 'Enter' || e.key === ' ') onClick(); } : undefined}
+    >
       <div className="stat-info">
         <h3>{title}</h3>
         <div className="stat-value">{value}</div>
-        <div style={{ fontSize: '0.75rem', marginTop: '0.25rem', color: 'var(--text-secondary)' }}>
-          <span style={{ color: trendDanger ? 'var(--danger-color)' : 'var(--success-color)', fontWeight: 600 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginTop: '0.6rem', flexWrap: 'wrap' }}>
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              padding: '0.14rem 0.5rem',
+              borderRadius: '999px',
+              fontSize: '0.73rem',
+              fontWeight: 700,
+              backgroundColor: trendDanger ? '#fef2f2' : '#ecfdf5',
+              color: trendDanger ? '#dc2626' : '#059669'
+            }}
+          >
             {trend}
-          </span> from last month
+          </span>
+          <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontWeight: 500 }}>
+            {subtitle}
+          </span>
         </div>
+      </div>
+
+      <div className="stat-icon" style={{ backgroundColor: iconBg }}>
+        {icon}
       </div>
     </div>
   );

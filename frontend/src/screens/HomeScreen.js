@@ -83,6 +83,12 @@ const HomeScreen = ({ navigation }) => {
         navigation.replace('NameSetup');
       }
     } catch (e) {
+      const status = e.response?.status;
+      if (status === 401 || status === 403 || status === 404) {
+        console.log('Citizen account invalid or deleted, signing out cleanly');
+        logout();
+        return;
+      }
       console.log('Failed to fetch user', e);
     }
   };

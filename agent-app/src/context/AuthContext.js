@@ -36,35 +36,48 @@ export const AuthProvider = ({ children }) => {
     await AsyncStorage.removeItem('agentData');
   };
 
-  // loadAuthData: to handle client requests for loadAuthData and it processes the request to interact with database/AI and returns a response
+  // loadAuthData: verifies persisted agent session while blocking stale/deleted tokens
   const loadAuthData = async () => {
     try {
       const token = await AsyncStorage.getItem('userToken');
-      const staff = await AsyncStorage.getItem('agentData');
-      if (token && staff) {
+      const staffStr = await AsyncStorage.getItem('agentData');
+      let parsedStaff = null;
+      if (staffStr) {
         try {
-          // Verify agent token with backend
-          await axios.get(`${API_URL}/agent/reports`, {
-            headers: { Authorization: `Bearer ${token}` }
+          parsedStaff = JSON.parse(staffStr);
+        } catch {
+          parsedStaff = null;
+        }
+      }
+
+      if (token && parsedStaff && parsedStaff.id) {
+        try {
+          const res = await axios.get(`${API_URL}/agent/me`, {
+            headers: { Authorization: `Bearer ${token}` },
+            timeout: 8000
           });
+          const liveStaff = res.data?.staff || parsedStaff;
           setUserToken(token);
-          setAgent(JSON.parse(staff));
+          setAgent(liveStaff);
+          await AsyncStorage.setItem('agentData', JSON.stringify(liveStaff));
         } catch (err) {
-          if (err.response && (err.response.status === 401 || err.response.status === 403)) {
-            console.log('Agent token expired or invalid');
-            setUserToken(null);
-            setAgent(null);
-            await AsyncStorage.removeItem('userToken');
-            await AsyncStorage.removeItem('agentData');
+          const status = err.response?.status;
+          if (status === 401 || status === 403 || status === 404) {
+            console.log('Agent token expired/invalid or agent removed, forcing login');
+            await logout();
           } else {
-            console.log('Network error on startup, keeping agent token alive');
+            console.log('Network error on startup, keeping verified cached agent session alive');
             setUserToken(token);
-            setAgent(JSON.parse(staff));
+            setAgent(parsedStaff);
           }
         }
+      } else {
+        await logout();
       }
     } catch (e) {
       console.error(e);
+      setUserToken(null);
+      setAgent(null);
     }
     setIsLoading(false);
   };

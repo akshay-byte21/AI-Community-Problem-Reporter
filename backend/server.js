@@ -704,6 +704,21 @@ function authenticateAgent(req, res, next) {
   });
 }
 
+// Verify agent still exists in database and return current agent profile
+app.get('/agent/me', authenticateAgent, async (req, res) => {
+  try {
+    const result = await db.query(
+      `SELECT id, name, phone, department, district FROM staff WHERE id = $1`,
+      [req.agent.staffId]
+    );
+    const staff = result.rows[0];
+    if (!staff) return res.status(404).json({ error: 'Agent not found' });
+    res.json({ staff });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Update agent push token
 // /agent/push-token: to handle client requests for /agent/push-token and it processes the request to interact with database/AI and returns a response
 app.put('/agent/push-token', authenticateAgent, async (req, res) => {

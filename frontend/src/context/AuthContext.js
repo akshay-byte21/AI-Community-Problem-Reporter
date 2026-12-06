@@ -85,8 +85,20 @@ export const AuthProvider = ({ children }) => {
     try {
       const res = await axios.post(`${API_URL}/login`, { identifier, password });
       const token = res.data.token;
-      setUserToken(token);
+      let profile = null;
+      try {
+        const userRes = await axios.get(`${API_URL}/user`, {
+          headers: { Authorization: `Bearer ${token}` },
+          timeout: 8000,
+        });
+        profile = userRes.data;
+        await AsyncStorage.setItem('userData', JSON.stringify(profile));
+      } catch (profileErr) {
+        console.log('Could not preload user profile on login:', profileErr?.message);
+      }
       await AsyncStorage.setItem('userToken', token);
+      setUserData(profile);
+      setUserToken(token);
       return { success: true };
     } catch (e) {
       console.error(e);
@@ -114,37 +126,59 @@ export const AuthProvider = ({ children }) => {
   const logout = async () => {
     setUserToken(null);
     setUserData(null);
-    await AsyncStorage.removeItem('userToken');
+    await AsyncStorage.multiRemove(['userToken', 'userData']);
   };
 
   const isLoggedIn = async () => {
     try {
       setIsLoading(true);
-      let token = await AsyncStorage.getItem('userToken');
+      const token = await AsyncStorage.getItem('userToken');
+      const cachedUserStr = await AsyncStorage.getItem('userData');
+      let cachedUser = null;
+      if (cachedUserStr) {
+        try {
+          cachedUser = JSON.parse(cachedUserStr);
+        } catch {
+          cachedUser = null;
+        }
+      }
+
       if (token) {
         try {
           const res = await axios.get(`${API_URL}/user`, {
             headers: { Authorization: `Bearer ${token}` },
+            timeout: 8000,
           });
-          setUserToken(token);
-          setUserData(res.data);
-        } catch (err) {
-          if (err.response && (err.response.status === 401 || err.response.status === 403)) {
-            console.log('Token expired or invalid, logging out automatically');
-            setUserToken(null);
-            setUserData(null);
-            await AsyncStorage.removeItem('userToken');
-          } else {
-            console.log('Network error on startup, keeping token alive');
+          if (res.data && res.data.id) {
             setUserToken(token);
+            setUserData(res.data);
+            await AsyncStorage.setItem('userData', JSON.stringify(res.data));
+          } else {
+            await logout();
+          }
+        } catch (err) {
+          const status = err.response?.status;
+          if (status === 401 || status === 403 || status === 404) {
+            console.log('Stored citizen token invalid or user deleted, forcing login');
+            await logout();
+          } else if (cachedUser && cachedUser.id) {
+            console.log('Network error on startup, keeping verified cached session alive');
+            setUserToken(token);
+            setUserData(cachedUser);
+          } else {
+            console.log('Unverified startup token without cached profile, requiring login');
+            await logout();
           }
         }
       } else {
         setUserToken(null);
+        setUserData(null);
       }
-      setIsLoading(false);
     } catch (e) {
       console.error(e);
+      setUserToken(null);
+      setUserData(null);
+    } finally {
       setIsLoading(false);
     }
   };

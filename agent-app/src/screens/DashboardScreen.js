@@ -70,6 +70,12 @@ const DashboardScreen = ({ navigation }) => {
         await cacheAssignedTasks(res.data);
       }
     } catch (e) {
+      const status = e.response?.status;
+      if (status === 401 || status === 403 || status === 404) {
+        console.log('Agent session invalid or removed, signing out cleanly');
+        logout();
+        return;
+      }
       console.warn('Network fetch failed, serving from SQLite cache:', e.message);
       setIsOfflineLoaded(true);
       const cached = await getCachedTasks();

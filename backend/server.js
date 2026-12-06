@@ -204,18 +204,50 @@ async function urlToBase64(url) {
   return Buffer.from(buffer).toString('base64');
 }
 
+// Real-Time Server-Sent Events (SSE) client registries for Citizen & Agent apps
+const citizenStreams = new Map(); // userId -> Set<res>
+const agentStreams = new Map();   // staffId -> Set<res>
+
+function addStreamClient(map, key, res) {
+  if (!map.has(key)) map.set(key, new Set());
+  map.get(key).add(res);
+}
+
+function removeStreamClient(map, key, res) {
+  const set = map.get(key);
+  if (!set) return;
+  set.delete(res);
+  if (set.size === 0) map.delete(key);
+}
+
+function broadcastSSE(map, key, payload) {
+  const set = map.get(key);
+  if (!set || set.size === 0) return;
+  const msg = `data: ${JSON.stringify(payload)}\n\n`;
+  for (const res of set) {
+    try {
+      res.write(msg);
+    } catch (e) {
+      set.delete(res);
+    }
+  }
+}
+
 // Helper function to send Expo Push Notification to a direct token
-async function sendPushNotificationToToken(pushToken, title, body) {
+async function sendPushNotificationToToken(pushToken, title, body, data = {}) {
   try {
     if (pushToken && pushToken.startsWith('ExponentPushToken')) {
       const message = {
         to: pushToken,
         sound: 'default',
+        priority: 'high',
+        channelId: 'civic_alerts',
         title: title,
         body: body,
+        data: { ...data, title, body },
       };
 
-      await fetch('https://exp.host/--/api/v2/push/send', {
+      const resp = await fetch('https://exp.host/--/api/v2/push/send', {
         method: 'POST',
         headers: {
           Accept: 'application/json',
@@ -224,41 +256,122 @@ async function sendPushNotificationToToken(pushToken, title, body) {
         },
         body: JSON.stringify(message),
       });
-      console.log(`Sent push notification to ${pushToken}`);
+      if (!resp.ok) {
+        const text = await resp.text();
+        console.warn('Expo Push API non-OK:', resp.status, text);
+      } else {
+        console.log(`Sent push notification to ${pushToken}`);
+      }
     }
   } catch (err) {
     console.error('Error sending push notification:', err);
   }
 }
 
-// Helper function to send Expo Push Notification by User ID
-async function sendPushNotification(userId, title, body) {
+// Helper function to send Real-Time Push Notification + SSE + DB persistence to Citizen (by User ID)
+async function sendPushNotification(userId, title, body, meta = {}) {
   try {
-    // 1. Save Notification to DB for the history tab
-    await db.query('INSERT INTO notifications (user_id, title, message) VALUES ($1, $2, $3)', [userId, title, body]);
+    const reportId = meta.reportId || null;
+    const type = meta.type || 'general';
 
-    // 2. Send Expo Push if token exists
+    // 1. Save Notification to DB for persistent history & real-time delta sync
+    const inserted = await db.query(
+      'INSERT INTO notifications (user_id, report_id, type, title, message) VALUES ($1, $2, $3, $4, $5) RETURNING *',
+      [userId, reportId, type, title, body]
+    );
+    const notifRow = inserted.rows[0];
+
+    // 2. Broadcast immediately via SSE stream if Citizen app is connected
+    broadcastSSE(citizenStreams, Number(userId), { event: 'notification', notification: notifRow });
+
+    // 3. Send remote Expo Push Notification if token exists
     const result = await db.query('SELECT push_token FROM users WHERE id = $1', [userId]);
-    if (result.rows.length === 0) return;
-    const pushToken = result.rows[0].push_token;
-    await sendPushNotificationToToken(pushToken, title, body);
+    if (result.rows.length > 0 && result.rows[0].push_token) {
+      await sendPushNotificationToToken(result.rows[0].push_token, title, body, { reportId, type, notificationId: notifRow.id });
+    }
   } catch (err) {
-    console.error('Error in sendPushNotification lookup:', err);
+    console.error('Error in sendPushNotification:', err);
   }
 }
 
-// Get User Notifications
+// Helper function to send Real-Time Push Notification + SSE + DB persistence to Field Agent (by Staff ID)
+async function sendAgentPushNotification(staffId, title, body, meta = {}) {
+  try {
+    const reportId = meta.reportId || null;
+    const type = meta.type || 'task';
+
+    // 1. Save Notification to DB for Agent inbox & real-time delta sync
+    const inserted = await db.query(
+      'INSERT INTO notifications (staff_id, report_id, type, title, message) VALUES ($1, $2, $3, $4, $5) RETURNING *',
+      [staffId, reportId, type, title, body]
+    );
+    const notifRow = inserted.rows[0];
+
+    // 2. Broadcast immediately via SSE stream if Agent app is connected
+    broadcastSSE(agentStreams, Number(staffId), { event: 'notification', notification: notifRow });
+
+    // 3. Send remote Expo Push Notification if token exists
+    const staffRes = await db.query('SELECT push_token FROM staff WHERE id = $1', [staffId]);
+    if (staffRes.rows.length > 0 && staffRes.rows[0].push_token) {
+      await sendPushNotificationToToken(staffRes.rows[0].push_token, title, body, { reportId, type, notificationId: notifRow.id });
+    }
+  } catch (err) {
+    console.error('Error in sendAgentPushNotification:', err);
+  }
+}
+
+// Get User Notifications (supports ?afterId= for instant delta checks)
 // /notifications: to handle client requests for /notifications and it processes the request to interact with database/AI and returns a response
 app.get('/notifications', authenticateToken, async (req, res) => {
   try {
-    const result = await db.query(
-      'SELECT * FROM notifications WHERE user_id = $1 ORDER BY created_at DESC',
-      [req.user.userId]
-    );
+    const afterId = parseInt(req.query.afterId || '0', 10);
+    const sql = afterId > 0
+      ? 'SELECT * FROM notifications WHERE user_id = $1 AND id > $2 ORDER BY id ASC'
+      : 'SELECT * FROM notifications WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50';
+    const params = afterId > 0 ? [req.user.userId, afterId] : [req.user.userId];
+    const result = await db.query(sql, params);
     res.json({ notifications: result.rows });
   } catch (err) {
     res.status(500).json({ error: 'Failed to fetch notifications' });
   }
+});
+
+// Mark all Citizen notifications as read
+app.put('/notifications/read', authenticateToken, async (req, res) => {
+  try {
+    await db.query('UPDATE notifications SET is_read = TRUE WHERE user_id = $1', [req.user.userId]);
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to mark notifications read' });
+  }
+});
+
+// Real-Time SSE Stream for Citizen App
+app.get('/notifications/stream', (req, res) => {
+  const token = (req.headers['authorization'] && req.headers['authorization'].split(' ')[1]) || req.query.token;
+  if (!token) return res.sendStatus(401);
+
+  jwt.verify(token, SECRET_KEY, (err, user) => {
+    if (err || !user.userId) return res.sendStatus(403);
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    const userId = Number(user.userId);
+    addStreamClient(citizenStreams, userId, res);
+    res.write(`data: ${JSON.stringify({ event: 'connected', userId })}\n\n`);
+
+    const keepAlive = setInterval(() => {
+      try { res.write(': ping\n\n'); } catch (e) {}
+    }, 25000);
+
+    req.on('close', () => {
+      clearInterval(keepAlive);
+      removeStreamClient(citizenStreams, userId, res);
+    });
+  });
 });
 
 // Check Phone Number Uniqueness Route
@@ -603,6 +716,59 @@ app.put('/agent/push-token', authenticateAgent, async (req, res) => {
   }
 });
 
+// Get Agent Notifications (supports ?afterId= for instant delta checks)
+app.get('/agent/notifications', authenticateAgent, async (req, res) => {
+  try {
+    const afterId = parseInt(req.query.afterId || '0', 10);
+    const sql = afterId > 0
+      ? 'SELECT * FROM notifications WHERE staff_id = $1 AND id > $2 ORDER BY id ASC'
+      : 'SELECT * FROM notifications WHERE staff_id = $1 ORDER BY created_at DESC LIMIT 50';
+    const params = afterId > 0 ? [req.agent.staffId, afterId] : [req.agent.staffId];
+    const result = await db.query(sql, params);
+    res.json({ notifications: result.rows });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to fetch agent notifications' });
+  }
+});
+
+// Mark all Agent notifications as read
+app.put('/agent/notifications/read', authenticateAgent, async (req, res) => {
+  try {
+    await db.query('UPDATE notifications SET is_read = TRUE WHERE staff_id = $1', [req.agent.staffId]);
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to mark notifications read' });
+  }
+});
+
+// Real-Time SSE Stream for Field Agent App
+app.get('/agent/notifications/stream', (req, res) => {
+  const token = (req.headers['authorization'] && req.headers['authorization'].split(' ')[1]) || req.query.token;
+  if (!token) return res.sendStatus(401);
+
+  jwt.verify(token, SECRET_KEY, (err, agent) => {
+    if (err || !agent.staffId) return res.sendStatus(403);
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    const staffId = Number(agent.staffId);
+    addStreamClient(agentStreams, staffId, res);
+    res.write(`data: ${JSON.stringify({ event: 'connected', staffId })}\n\n`);
+
+    const keepAlive = setInterval(() => {
+      try { res.write(': ping\n\n'); } catch (e) {}
+    }, 25000);
+
+    req.on('close', () => {
+      clearInterval(keepAlive);
+      removeStreamClient(agentStreams, staffId, res);
+    });
+  });
+});
+
 // Get assigned reports for agent
 // /agent/reports: to handle client requests for /agent/reports and it processes the request to interact with database/AI and returns a response
 app.get('/agent/reports', authenticateAgent, async (req, res) => {
@@ -832,10 +998,15 @@ app.post('/agent/resolve', authenticateAgent, memoryUpload.single('image'), asyn
       [imageUrl, reportId]
     );
     
-    // Fetch user_id to send notification
-    const userRes = await db.query('SELECT user_id FROM reports WHERE id = $1', [reportId]);
+    // Fetch user_id to send real-time notification
+    const userRes = await db.query('SELECT user_id, category FROM reports WHERE id = $1', [reportId]);
     if (userRes.rows.length > 0) {
-      sendPushNotification(userRes.rows[0].user_id, 'Issue Repaired! 🛠️', 'Your reported issue has been fixed by the agent. Open the app to verify it and claim your +40 Civic Points!');
+      await sendPushNotification(
+        userRes.rows[0].user_id,
+        'Issue Repaired! 🛠️',
+        `Your #${reportId} (${userRes.rows[0].category || 'Civic'}) issue has been fixed by the agent. Tap to verify & claim +40 Civic Points!`,
+        { reportId: Number(reportId), type: 'repaired' }
+      );
     }
 
     clearCache(); // Invalidate cache on update
@@ -1006,15 +1177,34 @@ app.post('/admin/reports/:id/assign', async (req, res) => {
   if (!staff_id) return res.status(400).json({ error: 'staff_id required' });
 
   try {
-    const result = await db.query(`UPDATE reports SET assigned_staff_id = $1, status = 'In Progress', progress_at = CURRENT_TIMESTAMP, reviewed_at = COALESCE(reviewed_at, CURRENT_TIMESTAMP) WHERE id = $2 RETURNING category, address, district`, [staff_id, id]);
+    const result = await db.query(
+      `UPDATE reports SET assigned_staff_id = $1, status = 'In Progress', progress_at = CURRENT_TIMESTAMP, reviewed_at = COALESCE(reviewed_at, CURRENT_TIMESTAMP) WHERE id = $2 RETURNING id, user_id, category, address, district`,
+      [staff_id, id]
+    );
     if (result.rowCount === 0) return res.status(404).json({ error: 'Report not found' });
-    
-    // Notify the agent
-    const staffRes = await db.query(`SELECT push_token FROM staff WHERE id = $1`, [staff_id]);
-    if (staffRes.rows.length > 0 && staffRes.rows[0].push_token) {
-      await sendPushNotificationToToken(staffRes.rows[0].push_token, 'New Assignment 📋', `You have been assigned to a ${result.rows[0].category} issue at ${result.rows[0].address}`);
+
+    const rep = result.rows[0];
+    const staffInfo = await db.query(`SELECT name FROM staff WHERE id = $1`, [staff_id]);
+    const staffName = staffInfo.rows[0]?.name || 'Municipal Staff';
+
+    // 1. Notify the assigned Field Agent
+    await sendAgentPushNotification(
+      staff_id,
+      'New Assignment 📋',
+      `Task #${rep.id}: ${rep.category} issue at ${rep.address || 'assigned location'}`,
+      { reportId: rep.id, type: 'assigned' }
+    );
+
+    // 2. Notify the Citizen in real time that an officer has been dispatched
+    if (rep.user_id) {
+      await sendPushNotification(
+        rep.user_id,
+        'Officer Dispatched! 👷',
+        `Agent ${staffName} has been assigned to your #${rep.id} ${rep.category} complaint.`,
+        { reportId: rep.id, type: 'assigned' }
+      );
     }
-    
+
     clearCache(); // Invalidate cache on update
     res.json({ message: 'Staff assigned successfully' });
   } catch (err) {
@@ -1445,7 +1635,12 @@ app.post('/reports', authenticateToken, upload.single('image'), async (req, res)
     
     // Instantly reward 20 coins for submitting a new problem
     await db.query(`UPDATE users SET points = points + 20 WHERE id = $1`, [req.user.userId]);
-    sendPushNotification(req.user.userId, 'Issue Reported! 📝', 'Congratulations! You earned +20 Civic Points for reporting an issue.');
+    await sendPushNotification(
+      req.user.userId,
+      'Issue Reported! 📝',
+      `Ticket #${result.rows[0].id} (${category}) logged in ${assignedDistrict}. You earned +20 Civic Points!`,
+      { reportId: result.rows[0].id, type: 'submitted' }
+    );
 
     clearCache(); // Invalidate cache on new report
     res.status(201).json({ message: 'Report submitted successfully. You earned +20 Civic Points!', reportId: result.rows[0].id });
@@ -1460,13 +1655,33 @@ app.put('/reports/:id/complete', authenticateToken, async (req, res) => {
   const reportId = req.params.id;
   const userId = req.user.userId;
   try {
-    const result = await db.query(`UPDATE reports SET status = 'Solved', solved_at = CURRENT_TIMESTAMP WHERE id = $1 AND user_id = $2`, [reportId, userId]);
+    const result = await db.query(
+      `UPDATE reports SET status = 'Solved', solved_at = CURRENT_TIMESTAMP WHERE id = $1 AND user_id = $2 RETURNING assigned_staff_id, category`,
+      [reportId, userId]
+    );
     if (result.rowCount === 0) return res.status(404).json({ error: 'Report not found or not authorized' });
     
     // Add 40 civic points (as requested by user)
     await db.query(`UPDATE users SET points = points + 40 WHERE id = $1`, [userId]);
-    sendPushNotification(userId, 'Issue Solved! 🎉', 'You earned +40 Civic Points for keeping your community safe.');
+    await sendPushNotification(
+      userId,
+      'Issue Solved! 🎉',
+      `Ticket #${reportId} verified! You earned +40 Civic Points for keeping your community safe.`,
+      { reportId: Number(reportId), type: 'solved' }
+    );
 
+    // Notify assigned agent that citizen confirmed resolution
+    const staffId = result.rows[0].assigned_staff_id;
+    if (staffId) {
+      await sendAgentPushNotification(
+        staffId,
+        'Citizen Verified! ✅',
+        `Ticket #${reportId} (${result.rows[0].category || 'Civic'}) was confirmed as Solved by the citizen.`,
+        { reportId: Number(reportId), type: 'solved' }
+      );
+    }
+
+    clearCache();
     res.json({ message: 'Report marked as completed successfully' });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1479,18 +1694,24 @@ app.put('/reports/:id/reopen', authenticateToken, async (req, res) => {
   const reportId = req.params.id;
   const userId = req.user.userId;
   try {
-    const result = await db.query(`UPDATE reports SET status = 'In Progress', resolution_image_url = NULL WHERE id = $1 AND user_id = $2 RETURNING assigned_staff_id`, [reportId, userId]);
+    const result = await db.query(
+      `UPDATE reports SET status = 'In Progress', resolution_image_url = NULL WHERE id = $1 AND user_id = $2 RETURNING assigned_staff_id, category, address`,
+      [reportId, userId]
+    );
     if (result.rowCount === 0) return res.status(404).json({ error: 'Report not found or not authorized' });
     
     // Notify the assigned agent that the issue was reopened
     const staffId = result.rows[0].assigned_staff_id;
     if (staffId) {
-      const staffRes = await db.query(`SELECT push_token FROM staff WHERE id = $1`, [staffId]);
-      if (staffRes.rows.length > 0 && staffRes.rows[0].push_token) {
-        await sendPushNotificationToToken(staffRes.rows[0].push_token, 'Issue Reopened ⚠️', `The user has reopened an issue you worked on.`);
-      }
+      await sendAgentPushNotification(
+        staffId,
+        'Issue Reopened ⚠️',
+        `Citizen reopened Task #${reportId} (${result.rows[0].category || 'Civic'}). Please revisit and re-verify.`,
+        { reportId: Number(reportId), type: 'reopened' }
+      );
     }
     
+    clearCache();
     res.json({ message: 'Report reopened successfully' });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1502,12 +1723,32 @@ app.put('/reports/:id/reopen', authenticateToken, async (req, res) => {
 app.put('/admin/reports/:id/assign', async (req, res) => {
   const { staff_id } = req.body;
   try {
-    const result = await db.query(`UPDATE reports SET assigned_staff_id = $1, status = 'In Progress', progress_at = CURRENT_TIMESTAMP, reviewed_at = COALESCE(reviewed_at, CURRENT_TIMESTAMP) WHERE id = $2 RETURNING category, address`, [staff_id, req.params.id]);
-    
-    // Notify the agent
-    const staffRes = await db.query(`SELECT push_token FROM staff WHERE id = $1`, [staff_id]);
-    if (staffRes.rows.length > 0 && staffRes.rows[0].push_token) {
-      await sendPushNotificationToToken(staffRes.rows[0].push_token, 'New Assignment 📋', `You have been assigned to a ${result.rows[0]?.category} issue at ${result.rows[0]?.address}`);
+    const result = await db.query(
+      `UPDATE reports SET assigned_staff_id = $1, status = 'In Progress', progress_at = CURRENT_TIMESTAMP, reviewed_at = COALESCE(reviewed_at, CURRENT_TIMESTAMP) WHERE id = $2 RETURNING id, user_id, category, address`,
+      [staff_id, req.params.id]
+    );
+    if (result.rowCount === 0) return res.status(404).json({ error: 'Report not found' });
+
+    const rep = result.rows[0];
+    const staffInfo = await db.query(`SELECT name FROM staff WHERE id = $1`, [staff_id]);
+    const staffName = staffInfo.rows[0]?.name || 'Municipal Staff';
+
+    // 1. Notify the assigned Field Agent
+    await sendAgentPushNotification(
+      staff_id,
+      'New Assignment 📋',
+      `Task #${rep.id}: ${rep.category} issue at ${rep.address || 'assigned location'}`,
+      { reportId: rep.id, type: 'assigned' }
+    );
+
+    // 2. Notify the Citizen in real time
+    if (rep.user_id) {
+      await sendPushNotification(
+        rep.user_id,
+        'Officer Dispatched! 👷',
+        `Agent ${staffName} has been assigned to your #${rep.id} ${rep.category} complaint.`,
+        { reportId: rep.id, type: 'assigned' }
+      );
     }
     
     clearCache(); // Invalidate cache on update! This fixes the assignment bug!
@@ -1544,17 +1785,31 @@ app.put('/change-password', authenticateToken, async (req, res) => {
 setInterval(async () => {
   try {
     const threeDaysAgo = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString();
-    const result = await db.query(`SELECT id, department FROM reports WHERE assigned_staff_id IS NULL AND created_at < $1`, [threeDaysAgo]);
+    const result = await db.query(`SELECT id, user_id, category, address, department FROM reports WHERE assigned_staff_id IS NULL AND created_at < $1`, [threeDaysAgo]);
     const rows = result.rows;
     if (!rows || rows.length === 0) return;
 
     for (const report of rows) {
-      const staffResult = await db.query(`SELECT id FROM staff WHERE department = $1`, [report.department]);
+      const staffResult = await db.query(`SELECT id, name FROM staff WHERE department = $1`, [report.department]);
       const staffRows = staffResult.rows;
       if (!staffRows || staffRows.length === 0) continue;
       
       const randomStaff = staffRows[Math.floor(Math.random() * staffRows.length)];
       await db.query(`UPDATE reports SET assigned_staff_id = $1, status = 'In Progress', progress_at = CURRENT_TIMESTAMP WHERE id = $2`, [randomStaff.id, report.id]);
+      await sendAgentPushNotification(
+        randomStaff.id,
+        'Auto-Assigned Task 📋',
+        `Task #${report.id}: ${report.category} issue at ${report.address || 'assigned location'}`,
+        { reportId: report.id, type: 'assigned' }
+      );
+      if (report.user_id) {
+        await sendPushNotification(
+          report.user_id,
+          'Officer Dispatched! 👷',
+          `Agent ${randomStaff.name} has been auto-assigned to your #${report.id} ${report.category} complaint.`,
+          { reportId: report.id, type: 'assigned' }
+        );
+      }
       console.log(`Auto-assigned staff ${randomStaff.id} to report ${report.id} after 3 days.`);
     }
   } catch (err) {

@@ -89,18 +89,27 @@ async function initDB() {
 
     await client.query(`ALTER TABLE reports ADD COLUMN IF NOT EXISTS district TEXT;`);
 
-    // Create Notifications Table
+    // Create Notifications Table (supports both Citizens and Field Agents)
     await client.query(`
       CREATE TABLE IF NOT EXISTS notifications (
         id SERIAL PRIMARY KEY,
-        user_id INTEGER NOT NULL,
+        user_id INTEGER,
+        staff_id INTEGER,
+        report_id INTEGER,
+        type TEXT DEFAULT 'general',
         title TEXT NOT NULL,
         message TEXT NOT NULL,
         is_read BOOLEAN DEFAULT FALSE,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (user_id) REFERENCES users (id)
+        FOREIGN KEY (user_id) REFERENCES users (id),
+        FOREIGN KEY (staff_id) REFERENCES staff (id)
       )
     `);
+
+    await client.query(`ALTER TABLE notifications ALTER COLUMN user_id DROP NOT NULL;`);
+    await client.query(`ALTER TABLE notifications ADD COLUMN IF NOT EXISTS staff_id INTEGER;`);
+    await client.query(`ALTER TABLE notifications ADD COLUMN IF NOT EXISTS report_id INTEGER;`);
+    await client.query(`ALTER TABLE notifications ADD COLUMN IF NOT EXISTS type TEXT DEFAULT 'general';`);
 
     // Create District Admins Table for Authentication
     await client.query(`
@@ -132,6 +141,8 @@ async function initDB() {
     await client.query(`CREATE INDEX IF NOT EXISTS idx_staff_district ON staff(district);`);
     await client.query(`CREATE INDEX IF NOT EXISTS idx_reports_assigned_staff_id ON reports(assigned_staff_id);`);
     await client.query(`CREATE INDEX IF NOT EXISTS idx_reports_created_at ON reports(created_at);`);
+    await client.query(`CREATE INDEX IF NOT EXISTS idx_notifications_user_id ON notifications(user_id);`);
+    await client.query(`CREATE INDEX IF NOT EXISTS idx_notifications_staff_id ON notifications(staff_id);`);
 
     // Seed District Admins Table
     const adminCheck = await client.query("SELECT COUNT(*) FROM district_admins");

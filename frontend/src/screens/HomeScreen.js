@@ -19,12 +19,14 @@ import { AuthContext } from '../context/AuthContext';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import axios from 'axios';
+import { subscribeCitizenNotifications } from '../services/notificationService';
 
 const HomeScreen = ({ navigation }) => {
   const { userToken, API_URL, logout } = useContext(AuthContext);
   const [reports, setReports] = useState([]);
   const [allReports, setAllReports] = useState([]);
   const [userName, setUserName] = useState('Citizen');
+  const [unreadCount, setUnreadCount] = useState(0);
 
   // Sidebar Menu State
   const [menuVisible, setMenuVisible] = useState(false);
@@ -50,6 +52,13 @@ const HomeScreen = ({ navigation }) => {
   useEffect(() => {
     fetchUser();
     fetchReports();
+    const unsub = subscribeCitizenNotifications((list) => {
+      if (Array.isArray(list)) {
+        setUnreadCount(list.filter((n) => !n.is_read).length);
+        fetchReports();
+      }
+    });
+    return unsub;
   }, []);
 
   useFocusEffect(
@@ -154,7 +163,13 @@ const HomeScreen = ({ navigation }) => {
             activeOpacity={0.7}
           >
             <Ionicons name="notifications-outline" size={23} color="#0F172A" />
-            {activeCount > 0 && <View style={styles.notifDot} />}
+            {(unreadCount > 0 || activeCount > 0) && (
+              <View style={unreadCount > 0 ? styles.unreadBadge : styles.notifDot}>
+                {unreadCount > 0 ? (
+                  <Text style={styles.unreadBadgeText}>{unreadCount > 9 ? '9+' : unreadCount}</Text>
+                ) : null}
+              </View>
+            )}
           </TouchableOpacity>
         </View>
 
@@ -432,6 +447,25 @@ const styles = StyleSheet.create({
     backgroundColor: '#10B981',
     borderWidth: 1.5,
     borderColor: '#FFFFFF',
+  },
+  unreadBadge: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    minWidth: 17,
+    height: 17,
+    borderRadius: 9,
+    backgroundColor: '#EF4444',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 4,
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+  },
+  unreadBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 9.5,
+    fontWeight: '800',
   },
   headerTitleContainer: {
     flex: 1,

@@ -119,31 +119,36 @@ function MapViewController({ activeBoundary, isStatewide }) {
   const map = useMap();
 
   useEffect(() => {
-    if (!map) return;
+    if (!map || !map.getContainer()) return;
 
     const timer = setTimeout(() => {
-      map.invalidateSize();
+      if (!map || !map._loaded || !map.getContainer()) return;
+      try {
+        map.invalidateSize();
 
-      if (activeBoundary && activeBoundary.bbox) {
-        const targetBounds = L.latLngBounds(activeBoundary.bbox);
+        if (activeBoundary && activeBoundary.bbox) {
+          const targetBounds = L.latLngBounds(activeBoundary.bbox);
 
-        map.setMinZoom(4);
-        map.setMaxZoom(18);
-        map.setMaxBounds(null);
+          map.setMinZoom(4);
+          map.setMaxZoom(18);
+          map.setMaxBounds(null);
 
-        map.fitBounds(targetBounds, {
-          padding: isStatewide ? [14, 14] : [25, 25],
-          maxZoom: isStatewide ? 9 : 13,
-          animate: false
-        });
+          map.fitBounds(targetBounds, {
+            padding: isStatewide ? [14, 14] : [25, 25],
+            maxZoom: isStatewide ? 9 : 13,
+            animate: false
+          });
 
-        const fittedZoom = map.getZoom();
-        map.setMinZoom(fittedZoom);
-        map.setMaxBounds(targetBounds.pad(isStatewide ? 0.08 : 0.2));
-      } else {
-        map.setMinZoom(5);
-        map.setMaxZoom(18);
-        map.setMaxBounds(null);
+          const fittedZoom = map.getZoom();
+          map.setMinZoom(fittedZoom);
+          map.setMaxBounds(targetBounds.pad(isStatewide ? 0.08 : 0.2));
+        } else {
+          map.setMinZoom(5);
+          map.setMaxZoom(18);
+          map.setMaxBounds(null);
+        }
+      } catch (err) {
+        console.warn('Map bounds update skipped:', err?.message);
       }
     }, 60);
 
@@ -163,6 +168,10 @@ const DashboardMap = ({
   const [modalImage, setModalImage] = useState(null);
   const [hoveredDistrict, setHoveredDistrict] = useState(null);
   const isStatewide = !selectedDistrict || selectedDistrict === 'All Districts';
+
+  useEffect(() => {
+    setHoveredDistrict(null);
+  }, [selectedDistrict]);
 
   // Active cutout boundary: either selected district OR unioned 26-district Andhra Pradesh state
   const activeBoundary = useMemo(
@@ -236,9 +245,11 @@ const DashboardMap = ({
   });
 
   return (
-    <div className="map-container" style={{ position: 'relative', width: '100%', height: '100%', minHeight: '360px' }}>
+    <div
+      className="map-container"
+      style={{ position: 'relative', width: '100%', height: '100%', minHeight: '360px', isolation: 'isolate', zIndex: 1 }}
+    >
       <MapContainer
-        key={selectedDistrict}
         center={initialCenter}
         zoom={initialZoom}
         minZoom={5}

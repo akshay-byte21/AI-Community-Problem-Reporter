@@ -149,7 +149,7 @@ textarea {
   position: sticky;
   top: 0;
   height: 100vh;
-  z-index: 50;
+  z-index: 200;
   transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
   overflow-y: auto;
 }
@@ -270,12 +270,12 @@ textarea {
 .header {
   position: sticky;
   top: 0;
-  z-index: 30;
+  z-index: 100;
   display: flex;
   justify-content: space-between;
   align-items: center;
   padding: 0.9rem 1.75rem;
-  background: rgba(255, 255, 255, 0.88);
+  background: rgba(255, 255, 255, 0.96);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border-color);
@@ -799,7 +799,7 @@ tbody tr:last-child td {
     inset: 0;
     background: rgba(15, 23, 42, 0.55);
     backdrop-filter: blur(2px);
-    z-index: 45;
+    z-index: 190;
   }
   .mobile-menu-btn {
     display: inline-flex;

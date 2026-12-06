@@ -388,16 +388,18 @@ const RecentComplaints = ({
             {/* Modal Footer */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
               <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
-                {selectedReport.latitude && selectedReport.longitude && (
+                {(selectedReport.lat ?? selectedReport.latitude) != null && (selectedReport.lng ?? selectedReport.longitude) != null && (
                   <a
-                    href={`https://www.google.com/maps?q=${selectedReport.latitude},${selectedReport.longitude}`}
+                    href={`https://www.google.com/maps?q=${selectedReport.lat ?? selectedReport.latitude},${selectedReport.lng ?? selectedReport.longitude}`}
                     target="_blank"
                     rel="noreferrer"
                     className="btn btn-secondary"
                     style={{ textDecoration: 'none' }}
                   >
                     <ExternalLink size={14} />
-                    <span>Open Exact GPS ({Number(selectedReport.latitude).toFixed(4)}, {Number(selectedReport.longitude).toFixed(4)})</span>
+                    <span>
+                      Open Exact GPS ({Number(selectedReport.lat ?? selectedReport.latitude).toFixed(4)}, {Number(selectedReport.lng ?? selectedReport.longitude).toFixed(4)})
+                    </span>
                   </a>
                 )}
               </div>

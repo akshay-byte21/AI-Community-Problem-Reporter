@@ -1,24 +1,33 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { MapContainer, TileLayer, Marker, Popup, Polygon, useMap } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Popup, Polygon, Tooltip, useMap } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
-import { X, Maximize2, MapPin, Shield } from 'lucide-react';
+import { X, Maximize2 } from 'lucide-react';
 import { AP_DISTRICTS, AP_STATE_CENTER } from '../data/apDistricts';
 import DISTRICT_BOUNDARIES from '../data/ap_districts_boundaries.json';
+import AP_STATE_BOUNDARY from '../data/ap_state_boundary.json';
 
 // Fix for default marker icons in React Leaflet
 delete L.Icon.Default.prototype._getIconUrl;
 L.Icon.Default.mergeOptions({
   iconRetinaUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon-2x.png',
   iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon.png',
-  shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png',
+  shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png'
 });
 
-// Custom distinct markers for Pending vs In-Progress complaints
+const resolveMediaUrl = (url, API_URL = '') => {
+  if (!url) return null;
+  return url.startsWith('http') ? url : `${API_URL}${url}`;
+};
+
+// Custom distinct markers for Submitted/Pending vs In Progress vs Completed/Solved
 const getMarkerIcon = (status) => {
-  const isPending = status === 'Pending';
-  const bgColor = isPending ? '#ef4444' : '#f59e0b';
-  const iconSymbol = isPending ? '!' : '⚙';
+  const s = (status || '').toLowerCase();
+  const isDone = s === 'solved' || s === 'completed';
+  const isInProgress = s === 'in progress';
+
+  const bgColor = isDone ? '#10b981' : isInProgress ? '#f59e0b' : '#ef4444';
+  const iconSymbol = isDone ? '✓' : isInProgress ? '⚙' : '!';
 
   return L.divIcon({
     className: 'civic-map-marker',
@@ -44,11 +53,11 @@ const getMarkerIcon = (status) => {
     `,
     iconSize: [30, 30],
     iconAnchor: [15, 15],
-    popupAnchor: [0, -15],
+    popupAnchor: [0, -15]
   });
 };
 
-// Outer world polygon ring for inverted mask (covers surrounding regions)
+// Outer world polygon ring for inverted mask (covers surrounding states & oceans)
 const OUTER_WORLD_RING = [
   [38.0, 65.0],
   [38.0, 95.0],
@@ -57,30 +66,27 @@ const OUTER_WORLD_RING = [
   [38.0, 65.0]
 ];
 
-// Helper to extract rings in [lat, lng] format from GeoJSON geometry
 function extractLatLngRings(geometry) {
   if (!geometry) return [];
   const rings = [];
   if (geometry.type === 'Polygon') {
-    geometry.coordinates.forEach(ring => {
-      rings.push(ring.map(pt => [pt[1], pt[0]]));
+    geometry.coordinates.forEach((ring) => {
+      rings.push(ring.map((pt) => [pt[1], pt[0]]));
     });
   } else if (geometry.type === 'MultiPolygon') {
-    geometry.coordinates.forEach(poly => {
-      poly.forEach(ring => {
-        rings.push(ring.map(pt => [pt[1], pt[0]]));
+    geometry.coordinates.forEach((poly) => {
+      poly.forEach((ring) => {
+        rings.push(ring.map((pt) => [pt[1], pt[0]]));
       });
     });
   }
   return rings;
 }
 
-// Helper to lookup official boundary for any of the 26 districts
 function findDistrictBoundary(selectedDistrict) {
   if (!selectedDistrict || selectedDistrict === 'All Districts') return null;
   const clean = selectedDistrict.trim().toLowerCase();
 
-  // 1. Direct match on boundary keys
   for (const [name, data] of Object.entries(DISTRICT_BOUNDARIES)) {
     if (
       name.toLowerCase() === clean ||
@@ -91,9 +97,8 @@ function findDistrictBoundary(selectedDistrict) {
     }
   }
 
-  // 2. Fallback check via AP_DISTRICTS
   const meta = AP_DISTRICTS.find(
-    d => d.name.toLowerCase() === clean || d.code.toLowerCase() === clean || d.hq.toLowerCase() === clean
+    (d) => d.name.toLowerCase() === clean || d.code.toLowerCase() === clean || d.hq.toLowerCase() === clean
   );
   if (meta && DISTRICT_BOUNDARIES[meta.name]) {
     return DISTRICT_BOUNDARIES[meta.name];
@@ -102,158 +107,246 @@ function findDistrictBoundary(selectedDistrict) {
   return null;
 }
 
-// Controller component to smoothly fit the entire district into view and restrict zooming/panning
-function MapViewController({ districtBoundary, isStatewide }) {
+function districtMatchesReport(reportDistrict, targetDistrict) {
+  const rDist = (reportDistrict || '').trim().toLowerCase();
+  const tDist = (targetDistrict || '').trim().toLowerCase();
+  if (!rDist || !tDist) return false;
+  return rDist === tDist || rDist.includes(tDist) || tDist.includes(rDist);
+}
+
+// Smoothly fits the active boundary (single district OR entire AP state) and locks viewport bounds
+function MapViewController({ activeBoundary, isStatewide }) {
   const map = useMap();
 
   useEffect(() => {
     if (!map) return;
 
-    // Small timeout to allow container DOM layout to settle
     const timer = setTimeout(() => {
       map.invalidateSize();
 
-      if (!isStatewide && districtBoundary && districtBoundary.bbox) {
-        const targetBounds = L.latLngBounds(districtBoundary.bbox);
+      if (activeBoundary && activeBoundary.bbox) {
+        const targetBounds = L.latLngBounds(activeBoundary.bbox);
 
-        // 1. Clear constraints so fitBounds can calculate freely
         map.setMinZoom(4);
         map.setMaxZoom(18);
         map.setMaxBounds(null);
 
-        // 2. Fit the entire district inside the container
-        map.fitBounds(targetBounds, { padding: [25, 25], maxZoom: 13, animate: false });
+        map.fitBounds(targetBounds, {
+          padding: isStatewide ? [14, 14] : [25, 25],
+          maxZoom: isStatewide ? 9 : 13,
+          animate: false
+        });
 
-        // 3. Lock minZoom to the fitted zoom so user cannot zoom out past this district
         const fittedZoom = map.getZoom();
         map.setMinZoom(fittedZoom);
-
-        // 4. Lock maxBounds to prevent panning outside the district
-        map.setMaxBounds(targetBounds.pad(0.20));
+        map.setMaxBounds(targetBounds.pad(isStatewide ? 0.08 : 0.2));
       } else {
-        // Statewide view (All Districts)
-        map.setMinZoom(4);
+        map.setMinZoom(5);
         map.setMaxZoom(18);
         map.setMaxBounds(null);
-
-        const stateBounds = L.latLngBounds([[12.5, 76.5], [19.5, 85.0]]);
-        map.fitBounds(stateBounds, { padding: [15, 15], animate: false });
-
-        const fittedZoom = map.getZoom();
-        map.setMinZoom(fittedZoom);
-        map.setMaxBounds(stateBounds.pad(0.15));
       }
     }, 60);
 
     return () => clearTimeout(timer);
-  }, [map, districtBoundary, isStatewide]);
+  }, [map, activeBoundary, isStatewide]);
 
   return null;
 }
 
-const DashboardMap = ({ reports = [], selectedDistrict = 'All Districts' }) => {
+const DashboardMap = ({
+  reports = [],
+  selectedDistrict = 'All Districts',
+  onSelectDistrict = null,
+  showResolved = true,
+  API_URL = ''
+}) => {
   const [modalImage, setModalImage] = useState(null);
+  const [hoveredDistrict, setHoveredDistrict] = useState(null);
   const isStatewide = !selectedDistrict || selectedDistrict === 'All Districts';
 
-  // Retrieve official GeoJSON polygon boundary for the selected district
-  const districtBoundary = useMemo(
-    () => findDistrictBoundary(selectedDistrict),
-    [selectedDistrict]
+  // Active cutout boundary: either selected district OR unioned 26-district Andhra Pradesh state
+  const activeBoundary = useMemo(
+    () => (isStatewide ? AP_STATE_BOUNDARY : findDistrictBoundary(selectedDistrict)),
+    [isStatewide, selectedDistrict]
   );
 
-  // Extract Leaflet-compatible rings
-  const districtRings = useMemo(
-    () => (districtBoundary ? extractLatLngRings(districtBoundary.geometry) : []),
-    [districtBoundary]
+  const activeRings = useMemo(
+    () => (activeBoundary ? extractLatLngRings(activeBoundary.geometry) : []),
+    [activeBoundary]
   );
 
-  // Inverted mask: World rectangle with the district polygon cut out as a hole
+  // Inverted mask: covers surrounding states & ocean, cutting out only AP state (or selected district)
   const invertedMaskPositions = useMemo(() => {
-    if (!districtRings.length) return null;
-    return [OUTER_WORLD_RING, ...districtRings];
-  }, [districtRings]);
+    if (!activeRings.length) return null;
+    return [OUTER_WORLD_RING, ...activeRings];
+  }, [activeRings]);
+
+  // All 26 individual district overlays + per-district complaint metrics for All Districts mode
+  const allDistrictLayers = useMemo(() => {
+    return Object.entries(DISTRICT_BOUNDARIES).map(([name, data]) => {
+      const rings = extractLatLngRings(data.geometry);
+      const distReports = reports.filter((r) => districtMatchesReport(r.district, name));
+      const activeCount = distReports.filter(
+        (r) => r.status !== 'Solved' && r.status !== 'Completed'
+      ).length;
+      const solvedCount = distReports.length - activeCount;
+      const meta = AP_DISTRICTS.find((d) => d.name.toLowerCase() === name.toLowerCase());
+      return {
+        name,
+        hq: meta?.hq || '',
+        rings,
+        totalCount: distReports.length,
+        activeCount,
+        solvedCount
+      };
+    });
+  }, [reports]);
 
   // Initial center and zoom calculation
   let initialCenter = [AP_STATE_CENTER.lat, AP_STATE_CENTER.lng];
   let initialZoom = AP_STATE_CENTER.zoom;
 
-  if (!isStatewide && districtBoundary && districtBoundary.bbox) {
-    const rawBbox = districtBoundary.bbox;
+  if (activeBoundary && activeBoundary.bbox) {
+    const rawBbox = activeBoundary.bbox;
     initialCenter = [
       (rawBbox[0][0] + rawBbox[1][0]) / 2,
       (rawBbox[0][1] + rawBbox[1][1]) / 2
     ];
-    const maxSpan = Math.max(
-      rawBbox[1][0] - rawBbox[0][0],
-      rawBbox[1][1] - rawBbox[0][1]
-    );
-    initialZoom = maxSpan > 1.4 ? 8 : maxSpan > 0.8 ? 9 : 10;
+    if (!isStatewide) {
+      const maxSpan = Math.max(
+        rawBbox[1][0] - rawBbox[0][0],
+        rawBbox[1][1] - rawBbox[0][1]
+      );
+      initialZoom = maxSpan > 1.4 ? 8 : maxSpan > 0.8 ? 9 : 10;
+    }
   }
 
-  // Filter for ACTIVE problems in this particular district only
-  const cleanSel = (selectedDistrict || '').trim().toLowerCase();
-  const activeReports = reports.filter((r) => {
-    const isActive = r.status !== 'Solved' && r.status !== 'Completed';
-    if (!isActive) return false;
-
+  // Filter complaints inside active jurisdiction
+  const mapReports = reports.filter((r) => {
+    if (!showResolved && (r.status === 'Solved' || r.status === 'Completed')) {
+      return false;
+    }
+    const lat = r.lat ?? r.latitude;
+    const lng = r.lng ?? r.longitude;
+    if (lat == null || lng == null || Number.isNaN(Number(lat)) || Number.isNaN(Number(lng))) {
+      return false;
+    }
     if (isStatewide) return true;
-    const rDist = (r.district || '').trim().toLowerCase();
-    return rDist === cleanSel || rDist.includes(cleanSel) || cleanSel.includes(rDist);
+    return districtMatchesReport(r.district, selectedDistrict);
   });
 
   return (
-    <div className="map-container" style={{ position: 'relative', width: '100%', height: '100%', minHeight: '340px' }}>
-      <MapContainer 
+    <div className="map-container" style={{ position: 'relative', width: '100%', height: '100%', minHeight: '360px' }}>
+      <MapContainer
         key={selectedDistrict}
-        center={initialCenter} 
-        zoom={initialZoom} 
+        center={initialCenter}
+        zoom={initialZoom}
         minZoom={5}
         maxZoom={18}
         maxBoundsViscosity={1.0}
-        style={{ height: '100%', width: '100%', borderRadius: '10px' }}
+        style={{ height: '100%', width: '100%', borderRadius: '12px', background: '#f1f5f9' }}
       >
-        <MapViewController districtBoundary={districtBoundary} isStatewide={isStatewide} />
-        
+        <MapViewController activeBoundary={activeBoundary} isStatewide={isStatewide} />
+
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           noWrap={true}
         />
 
-        {/* 1. Inverted Mask: Dims and hides everything OUTSIDE the district boundary */}
+        {/* 1. Inverted Mask: Masks everything outside AP state (in All Districts) or outside selected district */}
         {invertedMaskPositions && (
-          <Polygon 
+          <Polygon
             positions={invertedMaskPositions}
+            interactive={false}
             pathOptions={{
               stroke: false,
               fillColor: '#f1f5f9',
-              fillOpacity: 0.82
+              fillOpacity: 0.94
             }}
           />
         )}
 
-        {/* 2. Official District Border Outline (Highlights the exact researched perimeter) */}
-        {districtRings.length > 0 && (
-          <Polygon 
-            positions={districtRings}
+        {/* 2A. All 26 Interactive District Boundaries in Statewide Mode */}
+        {isStatewide &&
+          allDistrictLayers.map((dist) => {
+            const isHovered = hoveredDistrict === dist.name;
+            const hasActive = dist.activeCount > 0;
+            return (
+              <Polygon
+                key={dist.name}
+                positions={dist.rings}
+                pathOptions={{
+                  color: isHovered ? '#047857' : '#059669',
+                  weight: isHovered ? 2.6 : 1.25,
+                  opacity: isHovered ? 1 : 0.78,
+                  fillColor: hasActive ? '#f59e0b' : '#10b981',
+                  fillOpacity: isHovered ? 0.24 : hasActive ? 0.14 : 0.05
+                }}
+                eventHandlers={{
+                  mouseover: () => setHoveredDistrict(dist.name),
+                  mouseout: () => setHoveredDistrict((prev) => (prev === dist.name ? null : prev)),
+                  click: () => {
+                    if (onSelectDistrict) {
+                      onSelectDistrict(dist.name);
+                    }
+                  }
+                }}
+              >
+                <Tooltip sticky direction="top" opacity={0.96}>
+                  <div style={{ minWidth: '155px', fontFamily: 'Plus Jakarta Sans, sans-serif' }}>
+                    <div style={{ fontWeight: 800, fontSize: '0.84rem', color: '#0f172a' }}>
+                      {dist.name}
+                    </div>
+                    {dist.hq && (
+                      <div style={{ fontSize: '0.7rem', color: '#64748b', marginBottom: '4px' }}>
+                        HQ: {dist.hq}
+                      </div>
+                    )}
+                    <div style={{ display: 'flex', gap: '8px', fontSize: '0.73rem', fontWeight: 700 }}>
+                      <span style={{ color: '#0f172a' }}>{dist.totalCount} Total</span>
+                      <span style={{ color: dist.activeCount > 0 ? '#dc2626' : '#059669' }}>
+                        {dist.activeCount} Active
+                      </span>
+                      <span style={{ color: '#059669' }}>{dist.solvedCount} Solved</span>
+                    </div>
+                    {onSelectDistrict && (
+                      <div style={{ fontSize: '0.68rem', color: '#059669', fontWeight: 700, marginTop: '4px' }}>
+                        Click to view district &amp; complaints &rarr;
+                      </div>
+                    )}
+                  </div>
+                </Tooltip>
+              </Polygon>
+            );
+          })}
+
+        {/* 2B. Crisp Perimeter Outline (AP State perimeter or Selected District perimeter) */}
+        {activeRings.length > 0 && (
+          <Polygon
+            positions={activeRings}
+            interactive={false}
             pathOptions={{
-              color: '#15803d',
-              weight: 3.5,
+              color: '#047857',
+              weight: isStatewide ? 2.8 : 3.5,
               opacity: 1,
-              fillColor: '#16a34a',
-              fillOpacity: 0.05
+              fillColor: '#10b981',
+              fillOpacity: isStatewide ? 0 : 0.05
             }}
           />
         )}
 
-        {/* 3. Markers for registered citizen complaints inside this district */}
-        {activeReports.map((report) => (
-          report.lat && report.lng ? (
-            <Marker 
-              key={report.id} 
-              position={[Number(report.lat), Number(report.lng)]}
-              icon={getMarkerIcon(report.status)}
-            >
+        {/* 3. Complaint Pin Markers */}
+        {mapReports.map((report) => {
+          const lat = Number(report.lat ?? report.latitude);
+          const lng = Number(report.lng ?? report.longitude);
+          const beforeImg = resolveMediaUrl(report.image_url, API_URL);
+          const s = (report.status || '').toLowerCase();
+          const badgeBg = s === 'completed' || s === 'solved' ? '#dcfce7' : s === 'in progress' ? '#fef3c7' : '#fee2e2';
+          const badgeColor = s === 'completed' || s === 'solved' ? '#15803d' : s === 'in progress' ? '#b45309' : '#dc2626';
+
+          return (
+            <Marker key={report.id} position={[lat, lng]} icon={getMarkerIcon(report.status)}>
               <Popup>
                 <div style={{ padding: '0.3rem', minWidth: '220px', maxWidth: '280px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
@@ -262,37 +355,45 @@ const DashboardMap = ({ reports = [], selectedDistrict = 'All Districts' }) => {
                     </span>
                   </div>
                   <div style={{ marginBottom: '0.4rem', display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
-                    <span style={{
-                      display: 'inline-block',
-                      padding: '0.15rem 0.45rem',
-                      borderRadius: '4px',
-                      fontSize: '0.72rem',
-                      fontWeight: 700,
-                      backgroundColor: report.status === 'Pending' ? '#fee2e2' : '#fef3c7',
-                      color: report.status === 'Pending' ? '#dc2626' : '#d97706'
-                    }}>
+                    <span
+                      style={{
+                        display: 'inline-block',
+                        padding: '0.15rem 0.45rem',
+                        borderRadius: '4px',
+                        fontSize: '0.72rem',
+                        fontWeight: 700,
+                        backgroundColor: badgeBg,
+                        color: badgeColor
+                      }}
+                    >
                       ● {report.status}
                     </span>
-                    <span style={{
-                      display: 'inline-block',
-                      padding: '0.15rem 0.45rem',
-                      borderRadius: '4px',
-                      fontSize: '0.72rem',
-                      fontWeight: 600,
-                      backgroundColor: '#f1f5f9',
-                      color: '#475569'
-                    }}>
+                    <span
+                      style={{
+                        display: 'inline-block',
+                        padding: '0.15rem 0.45rem',
+                        borderRadius: '4px',
+                        fontSize: '0.72rem',
+                        fontWeight: 600,
+                        backgroundColor: '#f1f5f9',
+                        color: '#475569'
+                      }}
+                    >
                       {report.district || 'District'}
                     </span>
                   </div>
 
                   <div style={{ fontSize: '0.78rem', color: '#334155', lineHeight: 1.45 }}>
-                    <div><strong>Exact Location:</strong> {report.address || `${Number(report.lat).toFixed(4)}, ${Number(report.lng).toFixed(4)}`}</div>
+                    <div>
+                      <strong>Exact Location:</strong> {report.address || `${lat.toFixed(4)}, ${lng.toFixed(4)}`}
+                    </div>
                     <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '2px' }}>
-                      📍 GPS: {Number(report.lat).toFixed(5)}, {Number(report.lng).toFixed(5)}
+                      📍 GPS: {lat.toFixed(5)}, {lng.toFixed(5)}
                     </div>
                     {report.department && (
-                      <div style={{ marginTop: '2px' }}><strong>Department:</strong> {report.department}</div>
+                      <div style={{ marginTop: '2px' }}>
+                        <strong>Department:</strong> {report.department}
+                      </div>
                     )}
                     {report.staff_name && (
                       <div style={{ color: '#0284c7', fontWeight: 600, marginTop: '2px' }}>
@@ -301,7 +402,7 @@ const DashboardMap = ({ reports = [], selectedDistrict = 'All Districts' }) => {
                     )}
                   </div>
 
-                  {report.image_url && (
+                  {beforeImg && (
                     <div style={{ marginTop: '8px' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
                         <span style={{ fontSize: '0.72rem', fontWeight: 600, color: '#475569' }}>
@@ -311,7 +412,7 @@ const DashboardMap = ({ reports = [], selectedDistrict = 'All Districts' }) => {
                           (Click to expand)
                         </span>
                       </div>
-                      <div 
+                      <div
                         onClick={() => setModalImage(report)}
                         style={{
                           cursor: 'pointer',
@@ -323,31 +424,33 @@ const DashboardMap = ({ reports = [], selectedDistrict = 'All Districts' }) => {
                         }}
                         title="Click to view original full size"
                       >
-                        <img 
-                          src={report.image_url} 
-                          alt="Citizen Uploaded Photo" 
-                          style={{ 
-                            width: '100%', 
-                            maxHeight: '135px', 
-                            objectFit: 'cover', 
+                        <img
+                          src={beforeImg}
+                          alt="Citizen Uploaded Photo"
+                          style={{
+                            width: '100%',
+                            maxHeight: '135px',
+                            objectFit: 'cover',
                             display: 'block'
-                          }} 
+                          }}
                         />
-                        <div style={{
-                          position: 'absolute',
-                          bottom: 0,
-                          left: 0,
-                          right: 0,
-                          backgroundColor: 'rgba(15, 23, 42, 0.75)',
-                          color: '#ffffff',
-                          padding: '0.25rem 0.5rem',
-                          fontSize: '0.7rem',
-                          fontWeight: 600,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          gap: '0.3rem'
-                        }}>
+                        <div
+                          style={{
+                            position: 'absolute',
+                            bottom: 0,
+                            left: 0,
+                            right: 0,
+                            backgroundColor: 'rgba(15, 23, 42, 0.75)',
+                            color: '#ffffff',
+                            padding: '0.25rem 0.5rem',
+                            fontSize: '0.7rem',
+                            fontWeight: 600,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: '0.3rem'
+                          }}
+                        >
                           <Maximize2 size={12} /> View original full size
                         </div>
                       </div>
@@ -356,13 +459,13 @@ const DashboardMap = ({ reports = [], selectedDistrict = 'All Districts' }) => {
                 </div>
               </Popup>
             </Marker>
-          ) : null
-        ))}
+          );
+        })}
       </MapContainer>
 
       {/* Full-Screen Original Image Modal */}
       {modalImage && (
-        <div 
+        <div
           style={{
             position: 'fixed',
             top: 0,
@@ -380,7 +483,7 @@ const DashboardMap = ({ reports = [], selectedDistrict = 'All Districts' }) => {
           }}
           onClick={() => setModalImage(null)}
         >
-          <div 
+          <div
             style={{
               position: 'relative',
               maxWidth: '92vw',
@@ -391,25 +494,27 @@ const DashboardMap = ({ reports = [], selectedDistrict = 'All Districts' }) => {
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Modal Top Bar */}
-            <div style={{
-              width: '100%',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              color: '#ffffff',
-              marginBottom: '0.75rem',
-              padding: '0 0.5rem'
-            }}>
+            <div
+              style={{
+                width: '100%',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                color: '#ffffff',
+                marginBottom: '0.75rem',
+                padding: '0 0.5rem'
+              }}
+            >
               <div>
                 <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 700 }}>
                   #{modalImage.id} {modalImage.category} - Original Citizen Upload
                 </h3>
                 <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.82rem', color: '#cbd5e1' }}>
-                  📍 Exact Location: {modalImage.address || `${Number(modalImage.lat).toFixed(5)}, ${Number(modalImage.lng).toFixed(5)}`}
+                  📍 Exact Location: {modalImage.address || `${Number(modalImage.lat ?? modalImage.latitude).toFixed(5)}, ${Number(modalImage.lng ?? modalImage.longitude).toFixed(5)}`}
                 </p>
               </div>
               <button
+                type="button"
                 onClick={() => setModalImage(null)}
                 style={{
                   background: 'rgba(255, 255, 255, 0.2)',
@@ -421,8 +526,7 @@ const DashboardMap = ({ reports = [], selectedDistrict = 'All Districts' }) => {
                   cursor: 'pointer',
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'center',
-                  transition: 'background 0.2s'
+                  justifyContent: 'center'
                 }}
                 title="Close"
               >
@@ -430,23 +534,23 @@ const DashboardMap = ({ reports = [], selectedDistrict = 'All Districts' }) => {
               </button>
             </div>
 
-            {/* Modal Images Display */}
-            <div style={{
-              display: 'flex',
-              gap: '1.5rem',
-              justifyContent: 'center',
-              alignItems: 'center',
-              maxHeight: '78vh',
-              flexWrap: 'wrap'
-            }}>
-              {/* Citizen Original Photo */}
-              {modalImage.image_url && (
+            <div
+              style={{
+                display: 'flex',
+                gap: '1.5rem',
+                justifyContent: 'center',
+                alignItems: 'center',
+                maxHeight: '78vh',
+                flexWrap: 'wrap'
+              }}
+            >
+              {resolveMediaUrl(modalImage.image_url, API_URL) && (
                 <div style={{ textAlign: 'center', maxHeight: '78vh' }}>
                   <div style={{ color: '#f87171', fontSize: '0.82rem', fontWeight: 700, marginBottom: '6px' }}>
                     ● Reported Problem (Citizen Camera Upload)
                   </div>
-                  <img 
-                    src={modalImage.image_url} 
+                  <img
+                    src={resolveMediaUrl(modalImage.image_url, API_URL)}
                     alt="Citizen Original Photo"
                     style={{
                       maxWidth: modalImage.resolution_image_url ? '45vw' : '88vw',
@@ -460,14 +564,13 @@ const DashboardMap = ({ reports = [], selectedDistrict = 'All Districts' }) => {
                 </div>
               )}
 
-              {/* Field Agent Resolved Photo (if solved) */}
-              {modalImage.resolution_image_url && (
+              {resolveMediaUrl(modalImage.resolution_image_url, API_URL) && (
                 <div style={{ textAlign: 'center', maxHeight: '78vh' }}>
                   <div style={{ color: '#4ade80', fontSize: '0.82rem', fontWeight: 700, marginBottom: '6px' }}>
                     ● Resolution Proof (Agent Fixed)
                   </div>
-                  <img 
-                    src={modalImage.resolution_image_url} 
+                  <img
+                    src={resolveMediaUrl(modalImage.resolution_image_url, API_URL)}
                     alt="Agent Resolution Photo"
                     style={{
                       maxWidth: '45vw',

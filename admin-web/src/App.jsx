@@ -54,6 +54,7 @@ function App() {
   const [activeTab, setActiveTab] = useState('Dashboard');
   const [complaintStatusPreset, setComplaintStatusPreset] = useState('All');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [showResolvedOnMap, setShowResolvedOnMap] = useState(true);
 
   const [reports, setReports] = useState([]);
   const [usersCount, setUsersCount] = useState(0);
@@ -207,10 +208,16 @@ function App() {
     return diff >= 0 ? `+${diff.toFixed(0)}%` : `${diff.toFixed(0)}%`;
   };
 
+  const isSuperAdmin = adminUser?.role === 'super_admin';
+
   const navigateToComplaints = (status = 'All') => {
     setComplaintStatusPreset(status);
     setActiveTab('Complaints');
   };
+
+  const geoPinnedCount = filteredReports.filter(
+    (r) => (r.lat ?? r.latitude) != null && (r.lng ?? r.longitude) != null && (showResolvedOnMap || (r.status !== 'Solved' && r.status !== 'Completed'))
+  ).length;
 
   const renderContent = () => {
     switch (activeTab) {
@@ -267,14 +274,43 @@ function App() {
                         : `${selectedDistrict} District Live Map`}
                     </h2>
                     <div className="card-subtitle">
-                      Click any marker to inspect citizen coordinates & original photos
+                      {selectedDistrict === 'All Districts'
+                        ? 'Click any of the 26 AP districts on the map to zoom in & view its complaints'
+                        : 'Click any pin to inspect coordinates & original photos'}
                     </div>
                   </div>
-                  <span className="badge badge-others" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                    {filteredReports.length} Geo-Pinned
-                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    {isSuperAdmin && selectedDistrict !== 'All Districts' && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ padding: '0.28rem 0.65rem', fontSize: '0.75rem' }}
+                        onClick={() => setSelectedDistrict('All Districts')}
+                      >
+                        &larr; All 26 Districts
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className={`filter-chip ${showResolvedOnMap ? 'active' : ''}`}
+                      style={{ padding: '0.24rem 0.65rem', fontSize: '0.73rem' }}
+                      onClick={() => setShowResolvedOnMap((v) => !v)}
+                      title="Toggle solved complaints on map"
+                    >
+                      {showResolvedOnMap ? 'All Statuses' : 'Active Only'}
+                    </button>
+                    <span className="badge badge-others" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                      {geoPinnedCount} Geo-Pinned
+                    </span>
+                  </div>
                 </div>
-                <DashboardMap reports={filteredReports} selectedDistrict={selectedDistrict} />
+                <DashboardMap
+                  reports={filteredReports}
+                  selectedDistrict={selectedDistrict}
+                  onSelectDistrict={isSuperAdmin ? (dist) => setSelectedDistrict(dist) : null}
+                  showResolved={showResolvedOnMap}
+                  API_URL={API_URL}
+                />
               </div>
 
               <div className="card">

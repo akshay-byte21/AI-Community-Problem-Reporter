@@ -39,7 +39,8 @@
     "owner": "akshay_ganesh_gantakura",
     "plugins": [
       "expo-notifications",
-      "expo-sqlite"
+      "expo-sqlite",
+      "./plugins/withDisableBackup"
     ]
   }
 }

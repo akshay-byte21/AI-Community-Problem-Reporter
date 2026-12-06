@@ -53,7 +53,8 @@
       ],
       "expo-image-picker",
       "expo-notifications",
-      "expo-sqlite"
+      "expo-sqlite",
+      "./plugins/withDisableBackup"
     ],
     "owner": "akshay_ganesh_gantakura"
   }

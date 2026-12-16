@@ -1,10 +1,37 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { View, Text, StyleSheet, SafeAreaView, TouchableOpacity, ScrollView, Image, Platform, StatusBar } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
-// ReviewComplaintScreen: to handle client requests for ReviewComplaintScreen and it processes the request to interact with database/AI and returns a response
+const CATEGORY_TO_DEPT = {
+  Electricity: 'Electricity Board / Power Distribution Department',
+  'Street Light': 'Electricity Board / Power Distribution Department',
+  Road: 'Municipal Corporation (Road Maintenance)',
+  Water: 'Municipal Corporation (Water Supply Department)',
+  Sanitary: 'Municipal Corporation (Sanitation Department)',
+  Garbage: 'Municipal Corporation (Solid Waste Management)',
+};
+
+const CATEGORY_OPTIONS = Object.keys(CATEGORY_TO_DEPT);
+
+// ReviewComplaintScreen: allows reviewing AI detection and adjusting category before submission
 const ReviewComplaintScreen = ({ navigation, route }) => {
   const { imageUri, location, address, aiCategory, aiDescription, department } = route.params;
+  const [selectedCategory, setSelectedCategory] = useState(
+    CATEGORY_OPTIONS.includes(aiCategory) ? aiCategory : 'Road'
+  );
+
+  const handleNext = () => {
+    const mappedDept =
+      selectedCategory === aiCategory && department
+        ? department
+        : CATEGORY_TO_DEPT[selectedCategory] || 'Municipal Corporation (Road Maintenance)';
+
+    navigation.navigate('Submit', {
+      ...route.params,
+      aiCategory: selectedCategory,
+      department: mappedDept,
+    });
+  };
 
   return (
     <SafeAreaView style={styles.container}>
@@ -13,7 +40,7 @@ const ReviewComplaintScreen = ({ navigation, route }) => {
           <Ionicons name="arrow-back" size={24} color="#111827" />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Review Issue</Text>
-        <TouchableOpacity style={styles.iconButton}>
+        <TouchableOpacity onPress={() => navigation.popToTop()} style={styles.iconButton}>
           <Ionicons name="close" size={24} color="#111827" />
         </TouchableOpacity>
       </View>
@@ -24,15 +51,31 @@ const ReviewComplaintScreen = ({ navigation, route }) => {
           <Image source={{uri: imageUri}} style={styles.image} resizeMode="cover" />
           <TouchableOpacity style={styles.editImageBtn} onPress={() => navigation.goBack()}>
             <Ionicons name="pencil" size={14} color="#1B8C4A" />
-            <Text style={styles.editImageText}>Edit Image</Text>
+            <Text style={styles.editImageText}>Retake Photo</Text>
           </TouchableOpacity>
         </View>
 
-        <Text style={styles.sectionLabel}>Detected Category (AI)</Text>
+        <Text style={styles.sectionLabel}>Detected Category (Tap to adjust if needed)</Text>
         <View style={styles.badgeWrapper}>
-          <View style={styles.categoryBadge}>
-            <Text style={styles.categoryText}>{aiCategory}</Text>
-          </View>
+          {CATEGORY_OPTIONS.map((cat) => {
+            const active = selectedCategory === cat;
+            return (
+              <TouchableOpacity
+                key={cat}
+                onPress={() => setSelectedCategory(cat)}
+                style={[
+                  styles.categoryBadge,
+                  active
+                    ? { backgroundColor: '#1B8C4A', borderColor: '#1B8C4A' }
+                    : { backgroundColor: '#F3F4F6', borderColor: '#E5E7EB' },
+                ]}
+              >
+                <Text style={[styles.categoryText, { color: active ? '#FFFFFF' : '#374151' }]}>
+                  {cat}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
         </View>
 
         <Text style={styles.sectionLabel}>AI Generated Description</Text>
@@ -49,10 +92,7 @@ const ReviewComplaintScreen = ({ navigation, route }) => {
       </ScrollView>
 
       <View style={styles.footer}>
-        <TouchableOpacity 
-          style={styles.primaryButton} 
-          onPress={() => navigation.navigate('Submit', route.params)}
-        >
+        <TouchableOpacity style={styles.primaryButton} onPress={handleNext}>
           <Text style={styles.primaryButtonText}>Next</Text>
           <Ionicons name="arrow-forward" size={20} color="#fff" />
         </TouchableOpacity>
@@ -125,6 +165,8 @@ const styles = StyleSheet.create({
   },
   badgeWrapper: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
     marginBottom: 24,
   },
   categoryBadge: {

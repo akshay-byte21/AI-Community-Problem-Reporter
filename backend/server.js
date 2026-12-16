@@ -897,7 +897,8 @@ app.post('/agent/resolve', authenticateAgent, memoryUpload.single('image'), asyn
                 },
                 body: JSON.stringify({
                     prompt: promptText,
-                    image: imageBufferToSend
+                    image: imageBufferToSend,
+                    max_tokens: 512
                 })
             }
           );
@@ -1392,13 +1393,73 @@ app.get('/reports/public', async (req, res) => {
   }
 });
 
-// Analyze image using Gemini AI
+const CATEGORY_TO_DEPARTMENT = {
+  Road: 'Municipal Corporation (Road Maintenance)',
+  Garbage: 'Municipal Corporation (Solid Waste Management)',
+  Water: 'Municipal Corporation (Water Supply Department)',
+  Sanitary: 'Municipal Corporation (Sanitation Department)',
+  'Street Light': 'Electricity Board / Power Distribution Department',
+  Electricity: 'Electricity Board / Power Distribution Department'
+};
+
+function normalizeCivicClassification(data) {
+  if (!data || data.category === 'Invalid') return data;
+
+  const validCategories = Object.keys(CATEGORY_TO_DEPARTMENT);
+  const evidence = [
+    data.visible_objects,
+    data.primary_hazard,
+    data.detected_object,
+    data.title,
+    data.description
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+
+  // Prioritize dominant physical hazards (a downed electric pole across a road is Electricity, not Road)
+  if (
+    /(transformer|power\s*pole|utility\s*pole|electric(?:al)?\s*pole|electric(?:al)?\s*wire|power\s*line|live\s*wire|overhead\s*wire|overhead\s*cable|downed\s*wire|high\s*voltage|power\s*outage|electric(?:al)?\s*hazard|snapped\s*pole|fallen\s*pole)/.test(
+      evidence
+    )
+  ) {
+    data.category = 'Electricity';
+  } else if (
+    /(street\s*light|streetlight|lamp\s*post|lamppost|street\s*lamp)/.test(evidence) &&
+    data.category !== 'Electricity'
+  ) {
+    data.category = 'Street Light';
+  } else if (/(water\s*leak|water\s*pipe|burst\s*pipe|water\s*main|drinking\s*water|leaking\s*pipe|broken\s*pipe)/.test(evidence)) {
+    data.category = 'Water';
+  } else if (/(sewage|sewer|drainage|open\s*drain|clogged\s*drain|manhole|gutter|sanitary|wastewater)/.test(evidence)) {
+    data.category = 'Sanitary';
+  } else if (/(garbage|trash|litter|waste\s*dump|rubbish|dumpster|solid\s*waste|plastic\s*waste)/.test(evidence)) {
+    data.category = 'Garbage';
+  }
+
+  if (validCategories.includes(data.category)) {
+    data.department = CATEGORY_TO_DEPARTMENT[data.category];
+  }
+  return data;
+}
+
+// Analyze image using Cloudflare Llama-3.2 Vision AI
 // /analyze-image: to handle client requests for /analyze-image and it processes the request to interact with database/AI and returns a response
 app.post('/analyze-image', authenticateToken, memoryUpload.single('image'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'Image is required' });
-    const mimeType = req.file.mimetype;
-    const base64Data = req.file.buffer.toString("base64");
+
+    // Normalize size & format via Jimp so vision model receives crisp pixels reliably
+    let imageBufferToSend;
+    try {
+      const img = await Jimp.read(req.file.buffer);
+      img.scaleToFit(1024, 1024);
+      const resizedBuffer = await img.quality(85).getBufferAsync(Jimp.MIME_JPEG);
+      imageBufferToSend = Array.from(resizedBuffer);
+    } catch (imgErr) {
+      console.warn('Jimp pre-resize skipped, using original buffer:', imgErr?.message);
+      imageBufferToSend = Array.from(req.file.buffer);
+    }
 
     let success = false;
     let data = null;
@@ -1412,7 +1473,7 @@ app.post('/analyze-image', authenticateToken, memoryUpload.single('image'), asyn
         
         if (!accountId || !apiToken) throw new Error("Cloudflare credentials missing");
 
-        const promptText = `You are an AI civic grievance inspector. Inspect the scene shown in this image to determine if it shows a public civic issue requiring municipal repair.
+        const promptText = `You are an AI civic grievance inspector. Inspect the scene shown in this image carefully and identify ALL physical objects before classifying.
 
 IMPORTANT RULE FOR SCREEN/MONITOR PHOTOS:
 Photos captured by pointing a phone camera at a computer monitor, laptop, TV, phone screen, or printed photo ARE ALLOWED. Look inside the screen/display and evaluate the civic problem shown on it. Never reject an image just because a monitor frame, screen glare, pixels, or mobile screen is visible.
@@ -1423,6 +1484,8 @@ STEP 1: IS THE IMAGE COMPLETELY UNREADABLE OR PITCH BLACK?
 Only if the image is pitch black or completely unreadable/too blurry to tell what is depicted:
 Return JSON:
 {
+  "visible_objects": "unreadable",
+  "primary_hazard": "none",
   "category": "Invalid",
   "rejection_reason": "BLURRY_OR_DARK",
   "detected_object": "Unreadable Image",
@@ -1432,11 +1495,12 @@ Return JSON:
 }
 
 STEP 2: IS THE DEPICTED SCENE A PERSONAL OR NON-CIVIC OBJECT (WITH NO CIVIC ISSUE ON SCREEN)?
-Public civic infrastructure includes outdoor municipal assets: roads, potholes, public street lights, municipal water mains/pipes, sewage drains, electric poles/wires, or public garbage dumps (whether photographed directly outdoors OR displayed on a computer/phone screen).
+Public civic infrastructure includes outdoor municipal assets: utility/electric poles, power lines, transformers, street lights, water mains/pipes, sewage drains, garbage dumps, or damaged road pavement (whether photographed directly outdoors OR displayed on a computer/phone screen).
 Only if the main content shown is clearly a personal/indoor non-civic item (e.g. coffee mug, food, selfie, animal, desk without a civic issue displayed on screen):
-Identify what is seen.
 Return JSON:
 {
+  "visible_objects": "list what is visible",
+  "primary_hazard": "non-civic item",
   "category": "Invalid",
   "rejection_reason": "NON_CIVIC_OBJECT",
   "detected_object": "NAME_OF_OBJECT",
@@ -1444,35 +1508,44 @@ Return JSON:
   "description": "This photo shows a NAME_OF_OBJECT. This is not public civic infrastructure. Please provide a photo of a municipal problem.",
   "department": "None"
 }
-(Replace NAME_OF_OBJECT with the actual object you see, e.g. Coffee Mug, Selfie, Indoor Desk)
 
 STEP 3: IS THE CIVIC OBJECT INTACT AND UNDAMAGED?
-If the scene (direct or on-screen) shows a legitimate civic asset (like an asphalt road, pavement, public street light, water pipe, or clean street) BUT there is NO visible damage, NO pothole, NO water burst, and NO overflowing garbage:
+If the scene (direct or on-screen) shows intact public infrastructure in good condition with NO visible failure, fallen pole, hanging wires, broken light, burst pipe, overflow, garbage dump, or road damage:
 Return JSON:
 {
+  "visible_objects": "list what is visible",
+  "primary_hazard": "none",
   "category": "Invalid",
   "rejection_reason": "NO_DAMAGE_DETECTED",
   "detected_object": "NAME_OF_ASSET",
   "title": "No Damage Detected",
-  "description": "The NAME_OF_ASSET appears to be in good physical condition with no visible damage, leaks, or potholes. No municipal repair action is required.",
+  "description": "The NAME_OF_ASSET appears to be in good physical condition with no visible damage. No municipal repair action is required.",
   "department": "None"
 }
-(Replace NAME_OF_ASSET with the asset name, e.g. Asphalt Road, Public Street Light, Water Pipe)
 
-STEP 4: IS THERE CLEAR, VISIBLE PHYSICAL DAMAGE OR CIVIC ISSUE (DIRECT OR ON SCREEN)?
-If there is active, visible damage or an active civic issue (even if viewed on a monitor or phone screen):
-Category MUST be one of: "Road", "Garbage", "Water", "Sanitary", "Street Light", "Electricity".
+STEP 4: CLASSIFY ACTIVE CIVIC DAMAGE (GROUNDED IN VISIBLE OBJECTS)
+CRITICAL CLASSIFICATION RULES (FOLLOW STRICT PRIORITY ORDER):
+1. "Electricity": Downed/tilted/snapped electric or wooden utility poles, fallen transformers, hanging or snapped power lines, overhead wires near the ground, exposed electrical junction boxes. NOTE: Even if an electric pole, transformer, or wires have fallen ONTO a road/street, you MUST choose "Electricity", NOT "Road"!
+2. "Street Light": Broken, bent, fallen, or non-working streetlamp post or luminaire fixture (without utility transformer/power-line collapse).
+3. "Water": Burst water supply main, leaking municipal water pipe, gushing clean water leak.
+4. "Sanitary": Overflowing sewage drain, clogged gutter, open manhole, stagnant wastewater flood.
+5. "Garbage": Piles of trash, overflowing municipal garbage bin, solid waste dumping.
+6. "Road": Potholes, cracked asphalt, broken concrete pavement, or road surface collapse (ONLY when road surface damage itself is the problem, NOT when a utility pole/wire sits on a wet road).
+
+Category MUST be exactly one of: "Electricity", "Street Light", "Water", "Sanitary", "Garbage", "Road".
 Return JSON:
 {
+  "visible_objects": "comma-separated list of major physical objects visible in the scene",
+  "primary_hazard": "exact name of the main damaged infrastructure (e.g. Downed Electric Pole & Transformer, Pothole, Garbage Pile)",
   "category": "EXACT_CATEGORY",
   "rejection_reason": "NONE",
-  "detected_object": "NAME_OF_ISSUE",
+  "detected_object": "SHORT_NAME_OF_ISSUE",
   "title": "Civic Issue Detected",
-  "description": "Detailed 2-3 sentence description of the visible damage, safety hazard, and required municipal attention.",
+  "description": "Detailed 2-3 sentence description of the actual damaged infrastructure visible (mentioning poles, transformers, wires, pipes, waste, or pavement accurately), safety hazard, and required municipal attention.",
   "department": "APPROPRIATE_DEPARTMENT"
 }
 
-CRITICAL: Return ONLY raw JSON without markdown formatting or code blocks.`;
+CRITICAL: Output ONLY the single raw JSON object. Start your response IMMEDIATELY with { and end with }. Do NOT write any introduction, headings, or markdown before or after the JSON.`;
 
         const response = await fetch(
             `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/@cf/meta/llama-3.2-11b-vision-instruct`,
@@ -1484,7 +1557,8 @@ CRITICAL: Return ONLY raw JSON without markdown formatting or code blocks.`;
                 },
                 body: JSON.stringify({
                     prompt: promptText,
-                    image: Array.from(req.file.buffer)
+                    image: imageBufferToSend,
+                    max_tokens: 512
                 })
             }
         );
@@ -1504,12 +1578,14 @@ CRITICAL: Return ONLY raw JSON without markdown formatting or code blocks.`;
         // If Cloudflare natively returned the JSON as an object instead of a string
         if (typeof text === 'object' && text !== null) {
             data = {
+                visible_objects: text.visible_objects || null,
+                primary_hazard: text.primary_hazard || null,
                 category: text.category || "Invalid",
                 rejection_reason: text.rejection_reason || null,
                 detected_object: text.detected_object || null,
                 title: text.title || null,
                 description: text.description || "Civic issue detected.",
-                department: text.department || "Municipal Corporation"
+                department: text.department || "Municipal Corporation (Road Maintenance)"
             };
             success = true;
             parsedSuccessfully = true;
@@ -1583,6 +1659,8 @@ CRITICAL: Return ONLY raw JSON without markdown formatting or code blocks.`;
                     else if (data.rejection_reason === 'BLURRY_OR_DARK' || data.rejection_reason === 'SCREEN_OR_BLURRY') data.title = 'Unclear Photo';
                     else data.title = 'Non-Civic Object Detected';
                 }
+            } else {
+                data = normalizeCivicClassification(data);
             }
         }
       } catch (err) {
@@ -1648,10 +1726,11 @@ app.post('/reports', authenticateToken, upload.single('image'), async (req, res)
     }
 
     const assignedDistrict = req.body.district || detectDistrict(address, lat ? parseFloat(lat) : null, lng ? parseFloat(lng) : null);
+    const assignedDepartment = CATEGORY_TO_DEPARTMENT[category] || department || 'Municipal Corporation (Road Maintenance)';
 
     const result = await db.query(
       `INSERT INTO reports (user_id, category, description, department, lat, lng, address, image_url, district) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-      [req.user.userId, category, description, department, lat, lng, address, imageUrl, assignedDistrict]
+      [req.user.userId, category, description, assignedDepartment, lat, lng, address, imageUrl, assignedDistrict]
     );
     
     // Instantly reward 20 coins for submitting a new problem

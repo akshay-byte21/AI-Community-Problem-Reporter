@@ -851,17 +851,20 @@ app.post('/agent/resolve', authenticateAgent, memoryUpload.single('image'), asyn
             const stitchedBuffer = await composite.getBufferAsync(Jimp.MIME_JPEG);
             imageBufferToSend = Array.from(stitchedBuffer);
 
-            promptText = `You are a strict, highly critical AI verification system auditing a civic worker who might be trying to cheat.
-            Analyze this side-by-side composite image. 
+            promptText = `You are a strict AI verification system auditing a civic repair.
+            Analyze this side-by-side composite image.
             The LEFT half is the 'Before' state (the reported issue).
             The RIGHT half is the 'After' state (uploaded as proof of resolution).
-            Issue category: '${row.category}'. Description: '${row.description}'. 
+            Issue category: '${row.category}'. Description: '${row.description}'.
 
-                        Perform a step-by-step visual audit exactly as follows:
-            STEP 1 (Subject Match): Look at the core subject in both images (e.g., a pipe, a road). Do both images show the same TYPE of subject/problem? If not, return "valid": false and reason: "Verification Failed. The uploaded image does not show the same subject as the reported issue."
-            STEP 2 (Resolution Check): If the subjects match, check if the civic issue (e.g., water leak, pothole) has been physically repaired/fixed in the SECOND image. If the issue is still broken/unsolved, return "valid": false and reason: "Verification Failed. The problem is still visible and has not been repaired."
-            STEP 3 (Environment Match): Finally, check the permanent background environment (buildings, terrain, walls) of both images. Do the backgrounds match? If the backgrounds are completely different, return "valid": false and reason: "Verification Failed. Environment mismatch."
-            STEP 4 (Success): Only if all 3 steps pass (same subject, problem solved, environment matches), return "valid": true and reason: "Verified successfully. The problem has been resolved at the correct location."
+            IMPORTANT RULE FOR SCREEN/MONITOR PHOTOS:
+            Photos captured by pointing a camera at a computer monitor, laptop, TV, phone screen, or printed photo ARE ALLOWED. Focus strictly on the civic scene shown INSIDE the image/screen rather than any surrounding screen bezel or display glare. Never reject solely because the image was photographed from a screen or display.
+
+            Perform a step-by-step visual audit of the scenes shown:
+            STEP 1 (Subject Match): Look at the core civic subject in both scenes (e.g., a pipe, a road, street light, garbage area). Do both show the same TYPE of subject/problem? If not, return "valid": false and reason: "Verification Failed. The uploaded image does not show the same subject as the reported issue."
+            STEP 2 (Resolution Check): If the subjects match, check if the civic issue (e.g., water leak, pothole, garbage) has been physically repaired/cleared in the RIGHT ('After') scene. If the issue is still broken/unsolved, return "valid": false and reason: "Verification Failed. The problem is still visible and has not been repaired."
+            STEP 3 (Environment Match): Check the permanent background environment (buildings, terrain, walls, road layout) depicted inside both scenes. Ignore screen edges/bezels if either image is photographed from a display. If the depicted environments do not match at all, return "valid": false and reason: "Verification Failed. Environment mismatch."
+            STEP 4 (Success): Only if all 3 steps pass (same subject, problem solved, matching depicted environment), return "valid": true and reason: "Verified successfully. The problem has been resolved at the correct location."
             
             Respond ONLY with a JSON object in this exact format:
             {
@@ -872,9 +875,9 @@ app.post('/agent/resolve', authenticateAgent, memoryUpload.single('image'), asyn
             }
             OUTPUT NOTHING EXCEPT THE JSON. DO NOT INCLUDE ANY CONVERSATIONAL TEXT OR LISTS. YOU MUST START YOUR RESPONSE WITH { AND END WITH }.`;
           } else {
-            promptText = `You are a strict AI verification system. Analyze this image. 
-            Does it show a resolved state of a civic issue related to: '${row.category}' (Description: '${row.description}')? 
-            CRITICAL RULE: If the image is just a random object and NOT a civic environment, you MUST return valid: false.
+            promptText = `You are a strict AI verification system. Analyze the civic scene shown in this image (photos taken of a computer monitor, laptop, or phone screen showing the site are allowed—evaluate the scene inside the display).
+            Does it show a resolved state of a civic issue related to: '${row.category}' (Description: '${row.description}')?
+            CRITICAL RULE: If the depicted content is just a random unrelated object and NOT a resolved civic environment, you MUST return valid: false.
             
             Respond ONLY with a JSON object in this exact format:
             {
@@ -1409,25 +1412,28 @@ app.post('/analyze-image', authenticateToken, memoryUpload.single('image'), asyn
         
         if (!accountId || !apiToken) throw new Error("Cloudflare credentials missing");
 
-        const promptText = `You are a strict AI civic grievance inspector. Inspect this image to determine if it shows a genuine, physically damaged public civic issue requiring municipal repair.
+        const promptText = `You are an AI civic grievance inspector. Inspect the scene shown in this image to determine if it shows a public civic issue requiring municipal repair.
+
+IMPORTANT RULE FOR SCREEN/MONITOR PHOTOS:
+Photos captured by pointing a phone camera at a computer monitor, laptop, TV, phone screen, or printed photo ARE ALLOWED. Look inside the screen/display and evaluate the civic problem shown on it. Never reject an image just because a monitor frame, screen glare, pixels, or mobile screen is visible.
 
 Follow these inspection steps:
 
-STEP 1: IS IT A PHOTO OF A COMPUTER/PHONE SCREEN, PRINTED PAPER, OR BLURRY?
-If taken of a monitor, TV, phone screen, paper printout, or pitch black/blurry:
+STEP 1: IS THE IMAGE COMPLETELY UNREADABLE OR PITCH BLACK?
+Only if the image is pitch black or completely unreadable/too blurry to tell what is depicted:
 Return JSON:
 {
   "category": "Invalid",
-  "rejection_reason": "SCREEN_OR_BLURRY",
-  "detected_object": "Screen or Blurry Image",
-  "title": "Unclear or Screen Photo",
-  "description": "This photo appears to be taken from a screen, monitor, or is too blurry. Please capture a real, clear photo of the physical site.",
+  "rejection_reason": "BLURRY_OR_DARK",
+  "detected_object": "Unreadable Image",
+  "title": "Unclear Photo",
+  "description": "This photo is too blurry or dark to recognize the scene. Please take a clearer photo.",
   "department": "None"
 }
 
-STEP 2: IS IT A PERSONAL, INDOOR, OR NON-CIVIC OBJECT?
-Public civic infrastructure is ONLY outdoor municipal assets: roads, public street lights, municipal water mains/pipes, sewage drains, or public garbage dumps.
-If this is a personal, indoor, or non-civic item (e.g. laptop, mobile phone, coffee mug, bottle, food, animal, person, selfie, indoor room, desk, furniture, car without street damage, shoes, clothing):
+STEP 2: IS THE DEPICTED SCENE A PERSONAL OR NON-CIVIC OBJECT (WITH NO CIVIC ISSUE ON SCREEN)?
+Public civic infrastructure includes outdoor municipal assets: roads, potholes, public street lights, municipal water mains/pipes, sewage drains, electric poles/wires, or public garbage dumps (whether photographed directly outdoors OR displayed on a computer/phone screen).
+Only if the main content shown is clearly a personal/indoor non-civic item (e.g. coffee mug, food, selfie, animal, desk without a civic issue displayed on screen):
 Identify what is seen.
 Return JSON:
 {
@@ -1435,13 +1441,13 @@ Return JSON:
   "rejection_reason": "NON_CIVIC_OBJECT",
   "detected_object": "NAME_OF_OBJECT",
   "title": "Non-Civic Object Detected",
-  "description": "This photo shows a NAME_OF_OBJECT. This is not public civic infrastructure. Please take a photo of an outdoor municipal problem.",
+  "description": "This photo shows a NAME_OF_OBJECT. This is not public civic infrastructure. Please provide a photo of a municipal problem.",
   "department": "None"
 }
-(Replace NAME_OF_OBJECT with the actual object you see, e.g. Coffee Mug, Laptop, Indoor Desk)
+(Replace NAME_OF_OBJECT with the actual object you see, e.g. Coffee Mug, Selfie, Indoor Desk)
 
 STEP 3: IS THE CIVIC OBJECT INTACT AND UNDAMAGED?
-If this shows a legitimate civic asset (like an asphalt road, pavement, public street light, water pipe, or clean street) BUT there is NO visible damage, NO pothole, NO water burst, and NO overflowing garbage:
+If the scene (direct or on-screen) shows a legitimate civic asset (like an asphalt road, pavement, public street light, water pipe, or clean street) BUT there is NO visible damage, NO pothole, NO water burst, and NO overflowing garbage:
 Return JSON:
 {
   "category": "Invalid",
@@ -1453,8 +1459,8 @@ Return JSON:
 }
 (Replace NAME_OF_ASSET with the asset name, e.g. Asphalt Road, Public Street Light, Water Pipe)
 
-STEP 4: IS THERE CLEAR, VISIBLE PHYSICAL DAMAGE?
-ONLY if there is active, visible damage or an active civic issue.
+STEP 4: IS THERE CLEAR, VISIBLE PHYSICAL DAMAGE OR CIVIC ISSUE (DIRECT OR ON SCREEN)?
+If there is active, visible damage or an active civic issue (even if viewed on a monitor or phone screen):
 Category MUST be one of: "Road", "Garbage", "Water", "Sanitary", "Street Light", "Electricity".
 Return JSON:
 {
@@ -1564,8 +1570,8 @@ CRITICAL: Return ONLY raw JSON without markdown formatting or code blocks.`;
                 data.department = 'None';
                 if (!data.rejection_reason) {
                     const descLower = (data.description || '').toLowerCase();
-                    if (descLower.includes('screen') || descLower.includes('blurry') || descLower.includes('monitor')) {
-                        data.rejection_reason = 'SCREEN_OR_BLURRY';
+                    if (descLower.includes('blurry') || descLower.includes('pitch black') || descLower.includes('dark')) {
+                        data.rejection_reason = 'BLURRY_OR_DARK';
                     } else if (descLower.includes('good condition') || descLower.includes('no visible damage') || descLower.includes('no damage') || descLower.includes('no problem') || descLower.includes('intact')) {
                         data.rejection_reason = 'NO_DAMAGE_DETECTED';
                     } else {
@@ -1574,7 +1580,7 @@ CRITICAL: Return ONLY raw JSON without markdown formatting or code blocks.`;
                 }
                 if (!data.title) {
                     if (data.rejection_reason === 'NO_DAMAGE_DETECTED') data.title = 'No Damage Detected';
-                    else if (data.rejection_reason === 'SCREEN_OR_BLURRY') data.title = 'Unclear or Screen Photo';
+                    else if (data.rejection_reason === 'BLURRY_OR_DARK' || data.rejection_reason === 'SCREEN_OR_BLURRY') data.title = 'Unclear Photo';
                     else data.title = 'Non-Civic Object Detected';
                 }
             }

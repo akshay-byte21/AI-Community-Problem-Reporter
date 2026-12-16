@@ -127,27 +127,27 @@ const AIProcessingScreen = ({ navigation, route }) => {
   if (isInvalid) {
     const reason = apiResult?.rejection_reason || 'OTHER';
     const isNoDamage = reason === 'NO_DAMAGE_DETECTED';
-    const isScreenOrBlurry = reason === 'SCREEN_OR_BLURRY';
+    const isBlurryOrDark = reason === 'BLURRY_OR_DARK' || reason === 'SCREEN_OR_BLURRY';
     const isNonCivic = reason === 'NON_CIVIC_OBJECT';
 
-    const iconName = isNoDamage 
-      ? 'checkmark-circle-outline' 
-      : isScreenOrBlurry 
-        ? 'scan-outline' 
+    const iconName = isNoDamage
+      ? 'checkmark-circle-outline'
+      : isBlurryOrDark
+        ? 'scan-outline'
         : 'alert-circle';
 
-    const iconColor = isNoDamage 
-      ? '#059669' 
-      : isScreenOrBlurry 
-        ? '#D97706' 
+    const iconColor = isNoDamage
+      ? '#059669'
+      : isBlurryOrDark
+        ? '#D97706'
         : '#EF4444';
 
-    const defaultTitle = isNoDamage 
-      ? 'No Damage Detected' 
-      : isScreenOrBlurry 
-        ? 'Unclear or Screen Photo' 
-        : isNonCivic 
-          ? 'Non-Civic Object Detected' 
+    const defaultTitle = isNoDamage
+      ? 'No Damage Detected'
+      : isBlurryOrDark
+        ? 'Unclear Photo'
+        : isNonCivic
+          ? 'Non-Civic Object Detected'
           : 'Image Rejected';
 
     const titleText = apiResult?.title || defaultTitle;
@@ -167,20 +167,20 @@ const AIProcessingScreen = ({ navigation, route }) => {
           contentContainerStyle={styles.rejectionScroll} 
           showsVerticalScrollIndicator={false}
         >
-          <View style={[styles.iconWrapper, { backgroundColor: isNoDamage ? '#ECFDF5' : isScreenOrBlurry ? '#FFFBEB' : '#FEF2F2' }]}>
+          <View style={[styles.iconWrapper, { backgroundColor: isNoDamage ? '#ECFDF5' : isBlurryOrDark ? '#FFFBEB' : '#FEF2F2' }]}>
             <Ionicons name={iconName} size={64} color={iconColor} />
           </View>
 
           <Text style={styles.rejectionTitle}>{titleText}</Text>
 
           {detectedObj && (
-            <View style={[styles.detectedBadge, { backgroundColor: isNoDamage ? '#D1FAE5' : isScreenOrBlurry ? '#FEF3C7' : '#FEE2E2' }]}>
+            <View style={[styles.detectedBadge, { backgroundColor: isNoDamage ? '#D1FAE5' : isBlurryOrDark ? '#FEF3C7' : '#FEE2E2' }]}>
               <Ionicons 
                 name={isNoDamage ? 'shield-checkmark' : 'information-circle'} 
                 size={16} 
-                color={isNoDamage ? '#065F46' : isScreenOrBlurry ? '#92400E' : '#991B1B'} 
+                color={isNoDamage ? '#065F46' : isBlurryOrDark ? '#92400E' : '#991B1B'} 
               />
-              <Text style={[styles.detectedBadgeText, { color: isNoDamage ? '#065F46' : isScreenOrBlurry ? '#92400E' : '#991B1B' }]}>
+              <Text style={[styles.detectedBadgeText, { color: isNoDamage ? '#065F46' : isBlurryOrDark ? '#92400E' : '#991B1B' }]}>
                 {isNoDamage ? `Asset: ${detectedObj}` : `Identified: ${detectedObj}`}
               </Text>
             </View>
@@ -207,19 +207,19 @@ const AIProcessingScreen = ({ navigation, route }) => {
                 </Text>
               </View>
             </View>
-          ) : isScreenOrBlurry ? (
+          ) : isBlurryOrDark ? (
             <View style={[styles.infoCard, { backgroundColor: '#FFFBEB', borderColor: '#FDE68A' }]}>
               <View style={styles.infoCardHeader}>
                 <Ionicons name="camera-reverse-outline" size={20} color="#92400E" />
-                <Text style={[styles.infoCardTitle, { color: '#92400E' }]}>Physical Site Photo Required</Text>
+                <Text style={[styles.infoCardTitle, { color: '#92400E' }]}>Clearer Photo Required</Text>
               </View>
               <Text style={[styles.infoCardBody, { color: '#B45309' }]}>
-                Photos taken of computer monitors, phone screens, or unclear pictures cannot be authenticated.
+                The photo appears too blurry or dark to clearly identify the civic issue.
               </Text>
               <View style={styles.tipRow}>
                 <Ionicons name="sunny-outline" size={16} color="#92400E" />
                 <Text style={[styles.tipText, { color: '#92400E' }]}>
-                  Please capture an outdoor photo directly at the physical location with clear daylight.
+                  Please ensure good lighting and hold the camera steady so the issue is clearly visible.
                 </Text>
               </View>
             </View>

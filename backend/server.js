@@ -1609,16 +1609,25 @@ CRITICAL: Output ONLY the single raw JSON object. Start your response IMMEDIATEL
             }
             
             if (!parsedSuccessfully) {
-                // Fallback: Try to parse markdown if the AI failed to use JSON
+                // Fallback: Try to extract category from markdown or truncated prose
                 const catMatch = text.match(/\*\*Category:\*\*\s*([^\n]*)/i) || text.match(/Category:\s*([^\n]*)/i);
                 const descMatch = text.match(/\*\*Description:\*\*\s*([\s\S]*?)(?=\*\*Department:|$)/i) || text.match(/Description:\s*([\s\S]*?)(?=Department:|$)/i);
                 const deptMatch = text.match(/\*\*Department:\*\*\s*([^\n]*)/i) || text.match(/Department:\s*([^\n]*)/i);
 
-                if (catMatch) {
+                const candidatePool = [catMatch?.[1], text].filter(Boolean).join(' ');
+                const extractedCat = Object.keys(CATEGORY_TO_DEPARTMENT).find((c) =>
+                  new RegExp(`\\b${c}\\b`, 'i').test(candidatePool)
+                );
+
+                if (catMatch || extractedCat) {
+                    const cleanedCat = (catMatch?.[1] || '').replace(/[\*\_]/g, '').trim();
                     data = {
-                        category: catMatch[1].replace(/[\*\_]/g, '').trim(),
-                        description: descMatch ? descMatch[1].trim() : "Civic issue detected.",
-                        department: deptMatch ? deptMatch[1].replace(/[\*\_]/g, '').trim() : "Municipal Corporation"
+                        visible_objects: text,
+                        category: Object.keys(CATEGORY_TO_DEPARTMENT).includes(cleanedCat)
+                          ? cleanedCat
+                          : (extractedCat || cleanedCat),
+                        description: descMatch ? descMatch[1].replace(/[\*\_]/g, '').trim() : "Civic issue detected.",
+                        department: deptMatch ? deptMatch[1].replace(/[\*\_]/g, '').trim() : "Municipal Corporation (Road Maintenance)"
                     };
                     success = true;
                     parsedSuccessfully = true;
